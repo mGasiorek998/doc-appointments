@@ -34,3 +34,30 @@ pnpm dev            # runs api (3001) and web (5173) concurrently
 - `pnpm typecheck` — typecheck both apps
 - `pnpm db:up` / `pnpm db:down` — start/stop local Postgres
 - `pnpm db:generate` / `pnpm db:migrate` — drizzle-kit
+
+## Seeded users
+
+The API runs `seedUsers(db)` automatically at boot (from `apps/api/src/index.ts`),
+before the HTTP server starts listening. Seeding is idempotent — it uses
+`ON CONFLICT (email) DO NOTHING` semantics, so it is safe against an empty,
+partial, or fully-seeded database. After a clean install you can authenticate
+verbatim with any of the credentials below (all passwords are bcrypt-hashed
+at cost factor 10 before insertion).
+
+### Patients
+
+| Email | Password |
+| --- | --- |
+| patient1@medbridge.local | patient1pass |
+| patient2@medbridge.local | patient2pass |
+| patient3@medbridge.local | patient3pass |
+| patient4@medbridge.local | patient4pass |
+| patient5@medbridge.local | patient5pass |
+
+### Doctors
+
+| Email | Password |
+| --- | --- |
+| doctor1@medbridge.local | doctor1pass |
+| doctor2@medbridge.local | doctor2pass |
+| doctor3@medbridge.local | doctor3pass |
