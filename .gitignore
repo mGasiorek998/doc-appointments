@@ -1,0 +1,33 @@
+node_modules
+dist
+build
+.next
+.turbo
+.cache
+coverage
+
+# env
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# editor
+.idea
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+
+# drizzle
+apps/api/drizzle
+!apps/api/drizzle/.gitkeep
+
+# tanstack router
+apps/web/src/routeTree.gen.ts

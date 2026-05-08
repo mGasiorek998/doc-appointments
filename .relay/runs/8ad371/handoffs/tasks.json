@@ -1,0 +1,129 @@
+{
+  "feature_name": "auth",
+  "tasks": [
+    {
+      "id": "task-01",
+      "name": "Extend user schema with password/role and add JWT_SECRET env",
+      "description": "Add `passwordHash` (text, not null) and `role` (text, not null, constrained to 'patient' | 'doctor') columns to the existing `users` Drizzle pgTable in apps/api/src/db/schema.ts so the seed and login flow have somewhere to read/write credentials and authorization data. Generate the corresponding Drizzle migration under apps/api/drizzle/. Extend the zod env schema in apps/api/src/env.ts to require a non-empty `JWT_SECRET` so the app refuses to boot without it (NFR-A-003), and document the variable in `.env.example`.\n\nThis task lays the data and configuration substrate for FR-A-001, FR-A-002, FR-A-004, and NFR-A-003. No business logic is added yet.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/schema.ts",
+          "action": "update"
+        },
+        {
+          "path": "apps/api/drizzle/0000_auth_users.sql",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/env.ts",
+          "action": "update"
+        },
+        {
+          "path": ".env.example",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Existing Drizzle `users` table with id/email/name/createdAt; existing zod envSchema with API_PORT/DATABASE_URL/NODE_ENV; empty apps/api/drizzle directory; no .env.example.",
+      "output": "Updated `users` pgTable exporting `User`/`NewUser` types with `passwordHash` and `role` columns, a runnable SQL migration that adds those columns (or creates the table on a clean DB), an `env` object that includes a validated `JWT_SECRET` and fails to load when the var is missing/empty, and a `.env.example` listing DATABASE_URL, API_PORT, and JWT_SECRET.",
+      "project_context": ""
+    },
+    {
+      "id": "task-02",
+      "name": "Implement idempotent user seed and wire into boot",
+      "description": "Create apps/api/src/db/seed.ts exporting an async `seedUsers(db)` function that inserts a fixed roster of at least 5 patients and 3 doctors with bcrypt-hashed passwords (cost ≥ 10) using `ON CONFLICT (email) DO NOTHING` semantics so it is idempotent against an empty, partial, or fully-seeded database (FR-A-001, EC-A-001, NFR-A-002, NFR-A-005). Invoke `seedUsers` from apps/api/src/index.ts before `serve(...)` so a freshly booted clean install is demoable. Document the seeded `email`/plaintext-password pairs and the boot-time seeding behaviour in the repository README so a new developer can authenticate verbatim (FR-A-006, AC-A-010).\n\nDoes not implement HTTP routes or middleware — those come in task-03 and task-04.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/index.ts",
+          "action": "update"
+        },
+        {
+          "path": "README.md",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-01"
+      ],
+      "input": "Schema from task-01 with `passwordHash` and `role` columns; existing drizzle `db` singleton in apps/api/src/db/index.ts; existing index.ts that calls `serve` directly.",
+      "output": "An exported `seedUsers` function that idempotently inserts ≥5 patient and ≥3 doctor rows with bcrypt hashes, an updated boot path that awaits `seedUsers(db)` before the HTTP server starts, and a README section listing the seeded credentials plus a one-line description of the boot-time seed.",
+      "project_context": ""
+    },
+    {
+      "id": "task-03",
+      "name": "Implement POST /auth/login with JWT issuance, validation, and structured logging",
+      "description": "Add a `POST /auth/login` route to the Hono app in apps/api/src/app.ts that satisfies FR-A-002, FR-A-003, VR-A-001, VR-A-002, EH-A-003, EH-A-004, and NFR-A-004. Create apps/api/src/auth/jwt.ts exporting `signAuthToken({userId, role})` (HS256, 24h `exp`, secret from `env.JWT_SECRET`) and a matching `verifyAuthToken` for downstream use. Create apps/api/src/auth/login.ts containing the handler: zod-validate the JSON body (`email` RFC 5322, `password` non-empty) returning HTTP 422 `{error:'VALIDATION_ERROR', fields:{...}}` on failure with no DB query; on valid input, look up the user by email, bcrypt-compare the password, and return HTTP 200 `{token, userId, role}` on success or HTTP 401 `{error:'INVALID_CREDENTIALS'}` (byte-identical for unknown email and wrong password — EC-A-002). Add a JSON-body parser error handler that returns HTTP 400 `{error:'MALFORMED_JSON'}`. Add structured JSON request logging middleware (timestamp, level, requestId, userId-or-null, route, statusCode, durationMs) scoped to `/auth/login`, ensuring no password ever appears in logs.\n\nDocument the login curl example in the README so the demo path is obvious.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/jwt.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/login.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/requestLog.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/app.ts",
+          "action": "update"
+        },
+        {
+          "path": "README.md",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-01"
+      ],
+      "input": "Updated schema and env from task-01; existing `createApp()` factory using Hono + zValidator; the `db` singleton; a working bcrypt dependency (added if missing).",
+      "output": "Registered `POST /auth/login` route inside `createApp()` returning the documented success/error shapes; reusable `signAuthToken`/`verifyAuthToken` helpers in apps/api/src/auth/jwt.ts; structured request logger emitting one JSON line per `/auth/login` call without plaintext passwords; README curl example demonstrating login against a seeded user.",
+      "project_context": ""
+    },
+    {
+      "id": "task-04",
+      "name": "Implement JWT verification and role-gate middleware",
+      "description": "Create apps/api/src/auth/middleware.ts exporting two reusable Hono middlewares for downstream features: `requireAuth` (FR-A-004, EH-A-001, EC-A-003, EC-A-004) which extracts the bearer token from the `Authorization` header (strict `Bearer ` prefix, case-insensitive), verifies it via `verifyAuthToken` from task-03, attaches `{userId, role}` to `c.var` (Hono context variables), and returns HTTP 401 `{error:'UNAUTHENTICATED'}` for missing/malformed/invalid/expired tokens; and `requireRole(role)` (FR-A-005, EH-A-002, AUTH-A-003) which assumes `requireAuth` has already run, compares the context role against the required role, returns HTTP 403 `{error:'FORBIDDEN'}` on mismatch, and emits a structured audit log line containing `userId`, `role`, and `route` when it rejects.\n\nNo new routes are wired here — the middlewares are exported for use by `doctor.spec.md` and `patient.spec.md`. Add a smoke route or keep the export-only surface minimal so the module can be imported by downstream slices without modifying app.ts further.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "task-03"
+      ],
+      "input": "`verifyAuthToken` exported from apps/api/src/auth/jwt.ts (task-03); Hono's middleware/context API; the structured request logger pattern established in task-03.",
+      "output": "Exported `requireAuth` and `requireRole` Hono middlewares that downstream feature modules import; `requireAuth` populates `c.var.userId` and `c.var.role` and rejects with HTTP 401 `UNAUTHENTICATED` on every failure mode (missing header, wrong scheme, bad signature, expired); `requireRole(expected)` rejects with HTTP 403 `FORBIDDEN` and writes a structured audit log entry on mismatch.",
+      "project_context": ""
+    }
+  ],
+  "ambiguities": [
+    {
+      "question": "The spec does not name the JWT signing algorithm.",
+      "default_assumption": "Use HS256 with the secret loaded from `env.JWT_SECRET`."
+    },
+    {
+      "question": "The spec mentions `requestId` in structured logs but does not specify its source.",
+      "default_assumption": "Generate a UUID v4 per request inside the structured-logger middleware and attach it to the Hono context."
+    },
+    {
+      "question": "EH-A-002 requires an audit log entry on role-gate rejection but does not specify a destination.",
+      "default_assumption": "Write the audit entry as a structured JSON line to stdout, consistent with NFR-A-004's request-log channel."
+    },
+    {
+      "question": "FR-A-001 says seed runs 'on application startup against an empty user table' while DoD also mentions a documented `npm run seed` equivalent.",
+      "default_assumption": "Invoke `seedUsers` automatically during boot in index.ts; the same exported function can be reused by a script if added later."
+    },
+    {
+      "question": "The exact roster of seeded users (names, emails, plaintext passwords) is not enumerated.",
+      "default_assumption": "Define 5 patients (patient1@medbridge.local … patient5@medbridge.local) and 3 doctors (doctor1@medbridge.local … doctor3@medbridge.local) with stable plaintext passwords like `patient1pass` / `doctor1pass`, all documented in the README."
+    }
+  ]
+}

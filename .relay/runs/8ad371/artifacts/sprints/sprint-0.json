@@ -1,0 +1,721 @@
+{
+  "sprint": 0,
+  "name": "Authentication Feature",
+  "goal": "Boot the API with pre-seeded demo users, expose POST /auth/login returning signed JWTs, and protect routes via JWT/role-gate middleware so any seeded patient or doctor can authenticate end-to-end.",
+  "feature_source": "docs/specs/auth.spec.md",
+  "assumptions": [
+    "Use HS256 with the secret loaded from env.JWT_SECRET.",
+    "Generate a UUID v4 per request inside the structured-logger middleware and attach it to the Hono context.",
+    "Write the requireRole audit entry as a structured JSON line to stdout, consistent with NFR-A-004's request-log channel.",
+    "Invoke seedUsers automatically during boot in index.ts; the same exported function can be reused by a script if added later.",
+    "Define 5 patients (patient1@medbridge.local through patient5@medbridge.local) and 3 doctors (doctor1@medbridge.local through doctor3@medbridge.local) with stable plaintext passwords like patient1pass / doctor1pass, all documented in the README.",
+    "Use JWT_SECRET as the env var name and add it to envSchema in apps/api/src/env.ts; tests assert env validation fails when it is missing or empty.",
+    "Tests assert each of the structured-log keys (timestamp, level, requestId, userId, route, statusCode, durationMs) is present on the log line and that route === '/auth/login'; do not assert exact value formats beyond type.",
+    "Audit log entries are emitted as structured JSON to stdout (same channel as other request logs) so tests can capture them via stdout interception.",
+    "Use bcrypt with cost factor >= 10; expose the seeded plaintext credentials from a test fixture (e.g. SEED_USERS exported from apps/api/src/db/seed.ts) so tests can log in without re-deriving plaintext from hashes.",
+    "Seed runs idempotently as part of application boot (invoked from index.ts and/or createApp wiring) so integration tests that call createApp() can immediately log in with seeded credentials."
+  ],
+  "waves": [
+    {
+      "wave": 0,
+      "name": "Schema & Config",
+      "tests": [
+        {
+          "id": "s0-w0-test01",
+          "name": "application fails to boot when JWT_SECRET is missing or empty",
+          "description": "Verifies NFR-A-003: createApp / env loading throws when JWT_SECRET is absent or empty so misconfiguration is detected immediately.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/env.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "Two scenarios: (a) delete process.env.JWT_SECRET and re-import the env module; (b) set process.env.JWT_SECRET = '' and re-import.",
+          "output": "Both scenarios throw a ZodError (or equivalent validation error from envSchema.parse) referencing JWT_SECRET; createApp() never returns successfully in either case.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/env.test.ts, co-located with apps/api/src/env.ts per the naming convention shown by apps/api/src/app.test.ts. Use vi.resetModules() before each scenario and await import('./env.js') inside the it block to force a fresh module evaluation after mutating process.env. Import ZodError from 'zod' to assert the thrown error type. No DB or HTTP calls needed. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w0-t01"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "s0-w0-t01",
+          "name": "Extend user schema with password/role and add JWT_SECRET env",
+          "description": "Add `passwordHash` (text, not null) and `role` (text, not null, constrained to 'patient' | 'doctor') columns to the existing `users` Drizzle pgTable in apps/api/src/db/schema.ts so the seed and login flow have somewhere to read/write credentials and authorization data. Generate the corresponding Drizzle migration under apps/api/drizzle/. Extend the zod env schema in apps/api/src/env.ts to require a non-empty `JWT_SECRET` so the app refuses to boot without it (NFR-A-003), and document the variable in `.env.example`.\n\nAssumption from the sprint spec: use `JWT_SECRET` as the exact env var name and add it to envSchema in apps/api/src/env.ts; tests assert env validation fails (ZodError) when it is missing or empty.\n\nThis task lays the data and configuration substrate for FR-A-001, FR-A-002, FR-A-004, and NFR-A-003. No business logic is added yet.",
+          "project_context": "Already in place: apps/api/src/db/schema.ts defines the `users` pgTable using drizzle-orm/pg-core with `serial`, `text`, and `timestamp` — it already exports `User` and `NewUser` types but has no `passwordHash` or `role` columns. apps/api/src/env.ts validates env with a zod envSchema (API_PORT, DATABASE_URL, NODE_ENV) via `import 'dotenv/config'`; the parsed `env` object is the only import used by the rest of the app. .env.example exists at the repo root with DATABASE_URL and API_PORT but no JWT_SECRET entry.\n\nRemaining: (1) In apps/api/src/db/schema.ts add `passwordHash: text('password_hash').notNull()` and `role: text('role').notNull()` (with a check constraint limiting values to 'patient' | 'doctor') to the `users` pgTable definition. (2) Create a SQL migration file under apps/api/drizzle/ (e.g. 0000_auth_users.sql) that ALTER TABLEs the columns onto an existing table and/or creates it from scratch on a clean DB — the drizzle directory currently contains only a .gitkeep. (3) In apps/api/src/env.ts add `JWT_SECRET: z.string().min(1)` to envSchema so the app throws on missing/empty value at boot. (4) Append `JWT_SECRET=your-secret-here` to .env.example. Imports inside the package use the .js extension suffix (ESM Node16 convention); see apps/api/src/db/index.ts for how the schema module is re-exported.",
+          "target_files": [
+            {
+              "path": "apps/api/src/db/schema.ts",
+              "action": "update"
+            },
+            {
+              "path": "apps/api/drizzle/0000_auth_users.sql",
+              "action": "create"
+            },
+            {
+              "path": "apps/api/src/env.ts",
+              "action": "update"
+            },
+            {
+              "path": ".env.example",
+              "action": "update"
+            }
+          ],
+          "depends_on": [],
+          "acceptance_criteria": [
+            "The `users` Drizzle pgTable in apps/api/src/db/schema.ts exposes `passwordHash` (text NOT NULL, mapped to `password_hash`) and `role` (text NOT NULL, constrained to 'patient' | 'doctor') columns alongside the existing fields, with `User`/`NewUser` types reflecting the new columns.",
+            "A runnable SQL migration under apps/api/drizzle/ adds the `password_hash` and `role` columns (or creates the `users` table from scratch on a clean DB) without manual edits.",
+            "Importing apps/api/src/env.ts with `process.env.JWT_SECRET` deleted or set to '' throws a ZodError that references `JWT_SECRET`; createApp() never returns successfully in either case.",
+            "`.env.example` lists DATABASE_URL, API_PORT, and JWT_SECRET so a fresh checkout shows every variable the app validates."
+          ],
+          "verification_commands": [
+            "pnpm --filter @app/api typecheck",
+            "pnpm --filter @app/api test src/env.test.ts"
+          ],
+          "references": [
+            "apps/api/src/db/schema.ts",
+            "apps/api/src/db/index.ts",
+            "apps/api/src/env.ts",
+            "apps/api/src/app.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "wave": 1,
+      "name": "User Seed",
+      "tests": [
+        {
+          "id": "s0-w1-test01",
+          "name": "seeds at least 5 patients and 3 doctors into an empty user table",
+          "description": "Verifies FR-A-001 / AC-A-001: running the seed routine against a clean database inserts the fixed roster of users with bcrypt-hashed passwords and correct roles. This is the foundational integration seam every other auth test depends on.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/db/seed.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "Truncate the users table, then invoke the exported seed function (e.g. await seedUsers(db)).",
+          "output": "users table contains >= 5 rows with role='patient' and >= 3 rows with role='doctor'; every row has a non-empty bcrypt hash starting with '$2' in the password column and no plaintext password.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/db/seed.test.ts, co-located next to the seed source per the convention shown in apps/api/src/app.test.ts (test file sits beside its source). Import the seed function and the SEED_USERS plaintext-credentials fixture from apps/api/src/db/seed.ts (to be created). Import the drizzle db client from apps/api/src/db/index.ts to run raw queries for setup (TRUNCATE) and assertions (SELECT). Truncate with db.execute before each scenario. No HTTP server is started — these are direct DB integration tests. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w1-t01"
+          ]
+        },
+        {
+          "id": "s0-w1-test02",
+          "name": "seed routine is idempotent on re-run",
+          "description": "Verifies FR-A-001 / AC-A-002: running the seed twice does not duplicate users or modify existing rows. Protects boot-time idempotency.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/db/seed.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01"
+          ],
+          "input": "Run the seed function twice in succession against the same database.",
+          "output": "Total user count is identical after the second run; each seeded row's id, email, password hash, and createdAt are unchanged compared to a snapshot taken after the first run.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/db/seed.test.ts, co-located next to seed.ts per the convention shown in apps/api/src/app.test.ts. Import the seed function from apps/api/src/db/seed.ts; import db from apps/api/src/db/index.ts for direct SELECT queries to snapshot and compare rows. Call the seed function twice within a single it block and compare row counts and column values. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w1-t01"
+          ]
+        },
+        {
+          "id": "s0-w1-test03",
+          "name": "seed inserts only missing users when database is partially seeded",
+          "description": "Verifies EC-A-001: with a partial seed state (some seeded users already present, others absent), the seed inserts only the missing users without touching existing rows.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/db/seed.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01"
+          ],
+          "input": "Truncate users; manually insert one of the seed patients with a known id and timestamp; run the seed routine.",
+          "output": "All other seed users are inserted; the pre-existing patient row is unchanged (same id, password hash, createdAt) and not duplicated.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/db/seed.test.ts, co-located next to seed.ts per the convention shown in apps/api/src/app.test.ts. Import the seed function and SEED_USERS from apps/api/src/db/seed.ts; import db from apps/api/src/db/index.ts for TRUNCATE, manual INSERT, and SELECT assertions. Pre-insert one SEED_USERS entry with a fixed id/createdAt via db.insert before calling seed. Assert via db.select that no duplicate email exists and the pre-inserted row is byte-identical. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w1-t01"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "s0-w1-t01",
+          "name": "Implement idempotent user seed and wire into boot",
+          "description": "Create apps/api/src/db/seed.ts exporting an async `seedUsers(db)` function that inserts a fixed roster of at least 5 patients and 3 doctors with bcrypt-hashed passwords (cost >= 10) using `ON CONFLICT (email) DO NOTHING` semantics so it is idempotent against an empty, partial, or fully-seeded database (FR-A-001, EC-A-001, NFR-A-002, NFR-A-005). Invoke `seedUsers` from apps/api/src/index.ts before `serve(...)` so a freshly booted clean install is demoable. Document the seeded `email`/plaintext-password pairs and the boot-time seeding behaviour in the repository README so a new developer can authenticate verbatim (FR-A-006, AC-A-010).\n\nAssumptions from the sprint spec: define 5 patients (patient1@medbridge.local through patient5@medbridge.local) and 3 doctors (doctor1@medbridge.local through doctor3@medbridge.local) with stable plaintext passwords like patient1pass / doctor1pass; use bcrypt with cost factor >= 10; expose the seeded plaintext credentials from a SEED_USERS fixture exported from apps/api/src/db/seed.ts so tests can log in without re-deriving plaintext from hashes; seedUsers runs idempotently as part of application boot (invoked from index.ts and/or createApp wiring) so integration tests that call createApp() can immediately log in with seeded credentials.\n\nDoes not implement HTTP routes or middleware — those come in s0-w2-t01 and s0-w3-t01.",
+          "project_context": "The DB client singleton (`db`) is exported from apps/api/src/db/index.ts as `export const db = drizzle(client, { schema })` — seed.ts must import it from `'../db/index.js'` (ESM Node16 .js suffix convention). seed.ts belongs in apps/api/src/db/ as a sibling to schema.ts and index.ts. apps/api/src/index.ts currently imports `createApp` from `'./app.js'` and `env` from `'./env.js'` and calls `serve(...)` synchronously with no pre-boot await — the file must be converted to an async IIFE (or top-level await) so `await seedUsers(db)` runs before `serve(...)`. There is no DI container; dependencies are passed via module imports or function arguments (see apps/api/src/db/index.ts and apps/api/src/app.ts). README.md currently documents quickstart and scripts but has no auth or seeded-credentials section; add a section listing the 5 patient emails (patient1@medbridge.local through patient5@medbridge.local / patient1pass through patient5pass) and 3 doctor emails (doctor1@medbridge.local through doctor3@medbridge.local / doctor1pass through doctor3pass) plus a note that seedUsers runs automatically at boot.",
+          "target_files": [
+            {
+              "path": "apps/api/src/db/seed.ts",
+              "action": "create"
+            },
+            {
+              "path": "apps/api/src/index.ts",
+              "action": "update"
+            },
+            {
+              "path": "README.md",
+              "action": "update"
+            }
+          ],
+          "depends_on": [
+            "s0-w0-t01"
+          ],
+          "acceptance_criteria": [
+            "Calling `seedUsers(db)` against a freshly truncated users table inserts >=5 rows with role='patient' and >=3 rows with role='doctor'; every persisted password value is a bcrypt hash starting with '$2' and is never the plaintext.",
+            "Calling `seedUsers(db)` twice in succession yields the same row count and each row's id, email, password_hash, and createdAt are byte-identical to the snapshot taken after the first run.",
+            "Calling `seedUsers(db)` with one seed user pre-inserted (fixed id/createdAt) inserts only the missing users; the pre-existing row is unchanged and not duplicated.",
+            "apps/api/src/index.ts awaits `seedUsers(db)` before invoking `serve(...)` so a clean install boots and is immediately demoable.",
+            "seed.ts exports a `SEED_USERS` fixture listing the plaintext email/password pairs so tests can log in directly without reversing bcrypt hashes.",
+            "README.md documents at least 5 patient and 3 doctor email/plaintext-password pairs and notes that seedUsers runs automatically at boot."
+          ],
+          "verification_commands": [
+            "pnpm --filter @app/api typecheck",
+            "pnpm --filter @app/api test src/db/seed.test.ts"
+          ],
+          "references": [
+            "apps/api/src/db/index.ts",
+            "apps/api/src/db/schema.ts",
+            "apps/api/src/index.ts",
+            "apps/api/src/app.ts",
+            "apps/api/src/app.test.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "wave": 2,
+      "name": "Login & JWT",
+      "tests": [
+        {
+          "id": "s0-w2-test01",
+          "name": "POST /auth/login returns 200 with token, userId, and role for valid patient credentials",
+          "description": "Verifies FR-A-002 / AC-A-003: a seeded patient can log in and receives a signed JWT containing userId, role='patient', and a 24h exp claim.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01"
+          ],
+          "input": "POST /auth/login with body { email: '<seeded patient email>', password: '<seeded plaintext>' } and content-type application/json against createApp().",
+          "output": "HTTP 200; JSON body { token: string, userId: number, role: 'patient' }; jwt.verify(token, JWT_SECRET) returns a payload with userId === response.userId, role === 'patient', and exp - iat === 86400 (+-5s).",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() imported from '../app.js' (ESM .js suffix convention per apps/api/src/app.test.ts). Issue HTTP requests via app.request('/auth/login', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({...}) }) — Hono's built-in fetch helper, no HTTP server started. Import seeded plaintext credentials from SEED_USERS exported by apps/api/src/db/seed.ts. Verify returned JWTs with jwt.verify from 'jsonwebtoken' using env.JWT_SECRET imported from apps/api/src/env.ts. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test02",
+          "name": "POST /auth/login returns 200 with role='doctor' for valid doctor credentials",
+          "description": "Verifies FR-A-002: doctor role flows through login and into the JWT claim, mirroring AC-A-003 for the doctor role.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01"
+          ],
+          "input": "POST /auth/login with body { email: '<seeded doctor email>', password: '<seeded plaintext>' }.",
+          "output": "HTTP 200; body.role === 'doctor'; decoded JWT payload.role === 'doctor'.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue requests via app.request() (Hono fetch helper, no server). Import SEED_USERS from apps/api/src/db/seed.ts to obtain a seeded doctor email and plaintext password. Verify JWT role claim with jwt.verify from 'jsonwebtoken' using env.JWT_SECRET from apps/api/src/env.ts. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test03",
+          "name": "POST /auth/login returns 401 INVALID_CREDENTIALS for wrong password on a known email",
+          "description": "Verifies FR-A-003 / AC-A-004: a seeded user with the wrong password is rejected with the standard credentials error and no token.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01"
+          ],
+          "input": "POST /auth/login with body { email: '<seeded doctor email>', password: 'definitely-wrong' }.",
+          "output": "HTTP 401; body deep-equals { error: 'INVALID_CREDENTIALS' }; response contains no 'token' field.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue requests via app.request() (Hono fetch helper). Import SEED_USERS from apps/api/src/db/seed.ts for a valid seeded email. Assert HTTP 401 and body deep-equals { error: 'INVALID_CREDENTIALS' } with no 'token' key. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test04",
+          "name": "POST /auth/login returns identical 401 INVALID_CREDENTIALS for unknown email",
+          "description": "Verifies FR-A-003 / EC-A-002 / AC-A-005: the response for unknown-email is byte-identical (status, body, headers other than requestId) to the wrong-password response, preventing user enumeration.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w2-test03"
+          ],
+          "input": "Two requests: (a) POST /auth/login { email: 'nobody@example.com', password: 'whatever' }; (b) POST /auth/login { email: '<seeded doctor email>', password: 'wrong' }. Compare both responses.",
+          "output": "Both responses return HTTP 401 with body { error: 'INVALID_CREDENTIALS' }; the set of response header names and values (excluding any requestId/x-request-id header) are equal between the two responses.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue both requests sequentially via app.request(). Import SEED_USERS from apps/api/src/db/seed.ts for a real email. Compare res.status, await res.json(), and res.headers entries (filtering x-request-id) between the two responses. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test05",
+          "name": "POST /auth/login returns 422 VALIDATION_ERROR for malformed email",
+          "description": "Verifies VR-A-001 / EH-A-003 / AC-A-006: a syntactically invalid email is rejected with 422 and the offending field is named, before any DB lookup runs.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "POST /auth/login with body { email: 'not-an-email', password: 'somepassword' }; spy on the users-table query function.",
+          "output": "HTTP 422; body deep-equals { error: 'VALIDATION_ERROR', fields: { email: <non-empty string> } }; the users-table query spy is never called.",
+          "project_context": "Vitest (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue the request via app.request(). Spy on the DB query path using vi.spyOn on the db object imported from apps/api/src/db/index.ts (or the relevant query method) to assert it is never called. Assert HTTP 422 and body shape { error: 'VALIDATION_ERROR', fields: { email: <string> } }. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test06",
+          "name": "POST /auth/login returns 422 VALIDATION_ERROR for empty password",
+          "description": "Verifies VR-A-001: an empty password fails validation and the response lists only the password field.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "POST /auth/login with body { email: 'a@b.com', password: '' }.",
+          "output": "HTTP 422; body deep-equals { error: 'VALIDATION_ERROR', fields: { password: <non-empty string> } }; 'email' key is absent from fields.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue the request via app.request(). Assert HTTP 422, body.error === 'VALIDATION_ERROR', body.fields.password is a non-empty string, and 'email' is absent from body.fields. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test07",
+          "name": "POST /auth/login returns 400 MALFORMED_JSON for invalid JSON body",
+          "description": "Verifies VR-A-002 / EH-A-004: a syntactically invalid JSON body is rejected with 400 before any handler logic runs.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "POST /auth/login with content-type application/json and a raw body of '{not-json'.",
+          "output": "HTTP 400; body deep-equals { error: 'MALFORMED_JSON' }.",
+          "project_context": "Vitest (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue the request via app.request('/auth/login', { method: 'POST', headers: {'content-type':'application/json'}, body: '{not-json' }). Assert HTTP 400 and body deep-equals { error: 'MALFORMED_JSON' }. Note: Hono's default JSON parse error returns 400; the handler must emit the custom error shape. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test08",
+          "name": "login response and persisted record never expose plaintext passwords",
+          "description": "Verifies NFR-A-002: passwords are bcrypt-hashed at rest and never appear in the login response or stdout logs.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01",
+            "s0-w2-test01"
+          ],
+          "input": "Capture stdout; POST /auth/login with valid credentials; query the seeded user row directly.",
+          "output": "Response body JSON does not contain the plaintext password substring; the persisted password column starts with '$2' (bcrypt) and is not equal to the plaintext; captured stdout does not contain the plaintext password.",
+          "project_context": "Vitest (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'; issue request via app.request(). Capture stdout by calling vi.spyOn(process.stdout, 'write') before the request and restore after. Query the persisted row directly with db from apps/api/src/db/index.ts. Import SEED_USERS from apps/api/src/db/seed.ts for the known plaintext. Assert the plaintext does not appear in the JSON body string, in the DB password column, or in captured stdout. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test09",
+          "name": "login emits a structured JSON log without the plaintext password",
+          "description": "Verifies NFR-A-004: every /auth/login request produces one structured JSON log line on stdout containing the documented fields and never the request password.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/login.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w2-test01"
+          ],
+          "input": "Capture stdout while issuing POST /auth/login with body { email: '<seeded>', password: 'SuperSecret123!' }.",
+          "output": "Captured stdout contains exactly one JSON-parseable line for the login request with keys timestamp, level, requestId, userId (number or null), route='/auth/login', statusCode=200, durationMs (number); the line does NOT contain the substring 'SuperSecret123!'.",
+          "project_context": "Vitest integration test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/login.test.ts. Build the app via createApp() from '../app.js'. Capture stdout by calling vi.spyOn(process.stdout, 'write') before app.request() and restore after. Import SEED_USERS from apps/api/src/db/seed.ts for a real email; use 'SuperSecret123!' as the literal password in the request body. Split captured output by newline, JSON.parse candidate lines, and find the one matching route === '/auth/login'. Assert all required keys are present and the plaintext password substring is absent from every captured line. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        },
+        {
+          "id": "s0-w2-test10",
+          "name": "README documents seeded credentials usable verbatim against POST /auth/login",
+          "description": "Verifies FR-A-006 / AC-A-010: at least one patient and one doctor email/password listed in the README log in successfully.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/readme-credentials.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w2-test01"
+          ],
+          "input": "Read README.md; extract every {email,password} pair from the documented credentials section; POST /auth/login with each.",
+          "output": "At least one extracted patient credential returns HTTP 200 with role='patient'; at least one doctor credential returns HTTP 200 with role='doctor'.",
+          "project_context": "Vitest integration test (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/readme-credentials.test.ts. Read README.md from the repo root using readFileSync from Node's 'fs' module (import { readFileSync } from 'fs'; path.resolve('README.md')). Parse email/password pairs and role labels from the documented credentials section (e.g. a Markdown table or code block). Build the app via createApp() from '../app.js'; issue POST /auth/login for each pair via app.request(). Assert at least one returns HTTP 200 with role='patient' and at least one returns HTTP 200 with role='doctor'. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w2-t01"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "s0-w2-t01",
+          "name": "Implement POST /auth/login with JWT issuance, validation, and structured logging",
+          "description": "Add a `POST /auth/login` route to the Hono app in apps/api/src/app.ts that satisfies FR-A-002, FR-A-003, VR-A-001, VR-A-002, EH-A-003, EH-A-004, and NFR-A-004. Create apps/api/src/auth/jwt.ts exporting `signAuthToken({userId, role})` (HS256, 24h `exp`, secret from `env.JWT_SECRET`) and a matching `verifyAuthToken` for downstream use. Create apps/api/src/auth/login.ts containing the handler: zod-validate the JSON body (`email` RFC 5322, `password` non-empty) returning HTTP 422 `{error:'VALIDATION_ERROR', fields:{...}}` on failure with no DB query; on valid input, look up the user by email, bcrypt-compare the password, and return HTTP 200 `{token, userId, role}` on success or HTTP 401 `{error:'INVALID_CREDENTIALS'}` (byte-identical for unknown email and wrong password — EC-A-002). Add a JSON-body parser error handler that returns HTTP 400 `{error:'MALFORMED_JSON'}`. Add structured JSON request logging middleware (timestamp, level, requestId, userId-or-null, route, statusCode, durationMs) scoped to `/auth/login`, ensuring no password ever appears in logs.\n\nAssumptions from the sprint spec: sign tokens with HS256 using the secret loaded from env.JWT_SECRET; generate a UUID v4 per request inside the structured-logger middleware and attach it to the Hono context; tests assert each of the structured-log keys (timestamp, level, requestId, userId, route, statusCode, durationMs) is present on the log line and that route === '/auth/login' — do not assert exact value formats beyond type; emit log entries as structured JSON to stdout (one line per request) so tests can capture them via stdout interception.\n\nDocument the login curl example in the README so the demo path is obvious.",
+          "project_context": "Routes are registered inside `createApp()` in apps/api/src/app.ts; the factory exports `AppType` and is consumed by index.ts. apps/api/src/app.ts currently wires `hono/logger`, `hono/cors`, `GET /health`, and `POST /echo` (with `@hono/zod-validator` for body validation) — follow the same zValidator pattern for body validation on `POST /auth/login`. Custom error shapes are returned via `c.json({error:'...'}, statusCode)` inside handlers (see the error_handling convention). The `db` singleton is imported from `'./db/index.js'` (ESM .js suffix). Create the apps/api/src/auth/ directory; jwt.ts, login.ts, and requestLog.ts all live there. Use the `env` object from `'../env.js'` for JWT_SECRET — never read process.env directly. requestId should be a UUID v4 generated per request inside the structured-logger middleware and attached to the Hono context. The structured logger must emit JSON to stdout (one line per request) and must never include the raw password field. README.md has no auth section yet; add a curl example after the Scripts section.",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/jwt.ts",
+              "action": "create"
+            },
+            {
+              "path": "apps/api/src/auth/login.ts",
+              "action": "create"
+            },
+            {
+              "path": "apps/api/src/auth/requestLog.ts",
+              "action": "create"
+            },
+            {
+              "path": "apps/api/src/app.ts",
+              "action": "update"
+            },
+            {
+              "path": "README.md",
+              "action": "update"
+            }
+          ],
+          "depends_on": [
+            "s0-w0-t01"
+          ],
+          "acceptance_criteria": [
+            "POST /auth/login with valid seeded patient credentials returns HTTP 200 with body { token, userId, role: 'patient' }; jwt.verify(token, env.JWT_SECRET) returns a payload whose userId matches the response and exp - iat === 86400 (+-5s).",
+            "POST /auth/login with valid seeded doctor credentials returns HTTP 200 with body.role === 'doctor' and decoded JWT payload.role === 'doctor'.",
+            "POST /auth/login with a known email but wrong password returns HTTP 401 with body deep-equal { error: 'INVALID_CREDENTIALS' } and no 'token' field.",
+            "POST /auth/login with an unknown email returns the same HTTP 401 + { error: 'INVALID_CREDENTIALS' } body and identical response headers (excluding x-request-id) as the wrong-password case, preventing enumeration.",
+            "POST /auth/login with a malformed email returns HTTP 422 { error: 'VALIDATION_ERROR', fields: { email: <non-empty string> } } and the users-table query is never invoked.",
+            "POST /auth/login with an empty password returns HTTP 422 { error: 'VALIDATION_ERROR', fields: { password: <non-empty string> } } with 'email' absent from fields.",
+            "POST /auth/login with a syntactically invalid JSON body returns HTTP 400 { error: 'MALFORMED_JSON' }.",
+            "Plaintext passwords never appear in the login response body, the persisted password column (which starts with '$2'), or captured stdout.",
+            "Each /auth/login request emits exactly one JSON-parseable line on stdout containing keys timestamp, level, requestId, userId (number or null), route === '/auth/login', statusCode, and durationMs; the line never contains the request password.",
+            "README.md documents at least one patient and one doctor email/plaintext-password pair that authenticate successfully against POST /auth/login (returning role='patient' and role='doctor' respectively)."
+          ],
+          "verification_commands": [
+            "pnpm --filter @app/api typecheck",
+            "pnpm --filter @app/api test src/auth/login.test.ts",
+            "pnpm --filter @app/api test src/auth/readme-credentials.test.ts"
+          ],
+          "references": [
+            "apps/api/src/app.ts",
+            "apps/api/src/app.test.ts",
+            "apps/api/src/db/index.ts",
+            "apps/api/src/env.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "wave": 3,
+      "name": "Auth Middleware",
+      "tests": [
+        {
+          "id": "s0-w3-test01",
+          "name": "protected route returns 401 UNAUTHENTICATED when Authorization header is missing",
+          "description": "Verifies FR-A-004 / EH-A-001 / AC-A-007: the JWT middleware rejects requests with no Authorization header and never calls downstream handlers.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [],
+          "input": "Mount a trivial protected GET /__test/protected route on a Hono app behind the JWT middleware that calls a spy handler. Issue GET /__test/protected with no Authorization header.",
+          "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }; the downstream handler spy is never invoked.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a fresh new Hono() app inside each it block (or beforeEach), import the JWT middleware from apps/api/src/auth/middleware.ts (to be created), and register a vi.fn() spy handler on GET /__test/protected behind the middleware. Issue requests via app.request() (Hono fetch helper, no HTTP server). Use env.JWT_SECRET from apps/api/src/env.ts for any token signing. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test02",
+          "name": "JWT middleware returns 401 UNAUTHENTICATED for tokens signed with a different secret",
+          "description": "Verifies AC-A-008 / EH-A-001: tokens signed with the wrong secret are rejected by signature verification.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test01"
+          ],
+          "input": "Sign a token with payload { userId: 1, role: 'patient' } using secret 'WRONG_SECRET'. GET /__test/protected with header Authorization: 'Bearer <token>'.",
+          "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware from apps/api/src/auth/middleware.ts mounted on GET /__test/protected. Sign a test token with jwt.sign from 'jsonwebtoken' using the literal secret 'WRONG_SECRET'. Issue the request via app.request() with Authorization header. Assert HTTP 401 and body { error: 'UNAUTHENTICATED' }. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test03",
+          "name": "JWT middleware returns 401 UNAUTHENTICATED for expired tokens",
+          "description": "Verifies EC-A-003: a JWT past its 24-hour expiry is rejected regardless of when it was issued.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test01"
+          ],
+          "input": "Sign a token with the correct JWT_SECRET but with exp set to Math.floor(Date.now()/1000) - 60. GET /__test/protected with that token.",
+          "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+          "project_context": "Vitest unit test (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware from apps/api/src/auth/middleware.ts. Sign an already-expired token with jwt.sign({ userId: 1, role: 'patient', exp: Math.floor(Date.now()/1000) - 60 }, env.JWT_SECRET) using 'jsonwebtoken'. Issue GET /__test/protected via app.request(). Assert HTTP 401 and body { error: 'UNAUTHENTICATED' }. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test04",
+          "name": "JWT middleware returns 401 UNAUTHENTICATED when Authorization scheme is not 'Bearer '",
+          "description": "Verifies EC-A-004: an Authorization header that does not start with 'Bearer ' (case-insensitive) is treated as missing.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test01"
+          ],
+          "input": "GET /__test/protected with header Authorization: 'Basic dXNlcjpwYXNz'.",
+          "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+          "project_context": "Vitest unit test (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware from apps/api/src/auth/middleware.ts on GET /__test/protected. Issue GET via app.request() passing Authorization: 'Basic dXNlcjpwYXNz'. Assert HTTP 401 and body { error: 'UNAUTHENTICATED' }. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test05",
+          "name": "JWT middleware accepts 'Bearer' case-insensitively",
+          "description": "Verifies EC-A-004's case-insensitive clause: a lowercase scheme like 'bearer ' is still accepted when the token is valid.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test01"
+          ],
+          "input": "Sign a valid token; GET /__test/protected with header Authorization: 'bearer <token>'.",
+          "output": "HTTP 200 from the downstream handler; the handler spy is invoked exactly once with c.get('userId') and c.get('role') reflecting the JWT payload.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware from apps/api/src/auth/middleware.ts; register a vi.fn() spy handler on GET /__test/protected that echoes c.get('userId') and c.get('role'). Sign a valid token with jwt.sign from 'jsonwebtoken' using env.JWT_SECRET from apps/api/src/env.ts. Pass 'bearer <token>' (lowercase) in the Authorization header via app.request(). Assert HTTP 200 and spy called once. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test06",
+          "name": "JWT middleware attaches userId and role from token to request context",
+          "description": "Verifies FR-A-004: on success, the middleware exposes userId and role via the Hono context for downstream handlers.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test05"
+          ],
+          "input": "Sign a token with payload { userId: 42, role: 'doctor' } and the correct secret; GET /__test/protected (whose handler echoes c.get('userId') and c.get('role')).",
+          "output": "HTTP 200; response body { userId: 42, role: 'doctor' }.",
+          "project_context": "Vitest unit test (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware from apps/api/src/auth/middleware.ts; the GET /__test/protected handler returns c.json({ userId: c.get('userId'), role: c.get('role') }). Sign a token with jwt.sign({ userId: 42, role: 'doctor' }, env.JWT_SECRET, { expiresIn: '24h' }) from 'jsonwebtoken'. Issue GET via app.request() with Authorization: 'Bearer <token>'. Assert body deep-equals { userId: 42, role: 'doctor' }. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test07",
+          "name": "requireRole returns 403 FORBIDDEN when the token role does not match",
+          "description": "Verifies FR-A-005 / EH-A-002 / AC-A-009: a patient calling a doctor-gated route is rejected with 403 and the underlying handler does not run.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test05"
+          ],
+          "input": "Mount GET /__test/doctor-only behind requireRole('doctor') with a spy handler. Sign a valid token with role='patient' and call the route with it.",
+          "output": "HTTP 403; body deep-equals { error: 'FORBIDDEN' }; the spy handler is never invoked.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware and requireRole('doctor') (both from apps/api/src/auth/middleware.ts) chained on GET /__test/doctor-only, with a vi.fn() spy as the final handler. Sign a patient token with jwt.sign({ userId: 1, role: 'patient' }, env.JWT_SECRET, { expiresIn: '24h' }) from 'jsonwebtoken'. Issue GET via app.request() with Authorization header. Assert HTTP 403, body { error: 'FORBIDDEN' }, and spy never called. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test08",
+          "name": "requireRole writes an audit log entry on rejection",
+          "description": "Verifies EH-A-002: a role-gate rejection produces an audit log entry containing userId, role, and route.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test07"
+          ],
+          "input": "Capture stdout while issuing a patient-token request to a doctor-gated route /__test/doctor-only.",
+          "output": "At least one captured stdout line is JSON-parseable and contains userId === <token userId>, role === 'patient', and route === '/__test/doctor-only'.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct the same minimal Hono app used in test-19 (JWT middleware + requireRole('doctor') on GET /__test/doctor-only, both from apps/api/src/auth/middleware.ts). Capture stdout by calling vi.spyOn(process.stdout, 'write') before issuing the request via app.request(), then restore the spy after. Split captured calls by newline, JSON.parse each line, and find one where userId, role, and route match. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test09",
+          "name": "requireRole permits requests when the token role matches",
+          "description": "Verifies FR-A-005 happy path: a doctor token reaches a doctor-gated handler unchanged.",
+          "type": "unit",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w3-test05"
+          ],
+          "input": "Sign a valid token with role='doctor'; GET /__test/doctor-only with it.",
+          "output": "HTTP 200 from the spy handler; spy invoked exactly once.",
+          "project_context": "Vitest unit test (describe/it/expect/vi imported from 'vitest'). Test file: apps/api/src/auth/middleware.test.ts. Construct a minimal Hono app with the JWT middleware and requireRole('doctor') (both from apps/api/src/auth/middleware.ts) on GET /__test/doctor-only with a vi.fn() spy handler. Sign a token with jwt.sign({ userId: 2, role: 'doctor' }, env.JWT_SECRET, { expiresIn: '24h' }) from 'jsonwebtoken'. Issue GET via app.request() with Authorization header. Assert HTTP 200 and spy called exactly once. Mimic describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        },
+        {
+          "id": "s0-w3-test10",
+          "name": "end-to-end: boot, seed, login, then call a protected endpoint with the issued token",
+          "description": "Verifies the integration seam required by Definition of Done: a clean DB is seeded at boot, a seeded patient logs in, and the returned token unlocks a trivial protected endpoint.",
+          "type": "integration",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/auth.integration.test.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w1-test01",
+            "s0-w2-test01"
+          ],
+          "input": "Truncate users; call createApp() (which triggers seed); POST /auth/login as a seeded patient; then GET a trivial protected endpoint mounted under the JWT middleware using the returned bearer token.",
+          "output": "Login returns HTTP 200 with a token; the subsequent protected GET returns HTTP 200 and a body whose userId/role match the JWT payload.",
+          "project_context": "Vitest integration test (describe/it/expect imported from 'vitest'). Test file: apps/api/src/auth/auth.integration.test.ts. Truncate the users table via db from apps/api/src/db/index.ts before the test; then build the app via createApp() from '../app.js' (which runs seed on boot). Issue POST /auth/login via app.request() using SEED_USERS from apps/api/src/db/seed.ts for patient credentials; extract the token from the response body. Issue GET to a trivial protected route (registered inside createApp() or in the test itself on a fresh Hono sub-app) with Authorization: 'Bearer <token>' via app.request(). Assert both responses are HTTP 200 and the protected route echoes userId/role from the JWT payload. Mimic the describe/it/expect block shape of apps/api/src/app.test.ts.",
+          "verifies_task_ids": [
+            "s0-w3-t01"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "s0-w3-t01",
+          "name": "Implement JWT verification and role-gate middleware",
+          "description": "Create apps/api/src/auth/middleware.ts exporting two reusable Hono middlewares for downstream features: `requireAuth` (FR-A-004, EH-A-001, EC-A-003, EC-A-004) which extracts the bearer token from the `Authorization` header (strict `Bearer ` prefix, case-insensitive), verifies it via `verifyAuthToken` from s0-w2-t01, attaches `{userId, role}` to `c.var` (Hono context variables), and returns HTTP 401 `{error:'UNAUTHENTICATED'}` for missing/malformed/invalid/expired tokens; and `requireRole(role)` (FR-A-005, EH-A-002, AUTH-A-003) which assumes `requireAuth` has already run, compares the context role against the required role, returns HTTP 403 `{error:'FORBIDDEN'}` on mismatch, and emits a structured audit log line containing `userId`, `role`, and `route` when it rejects.\n\nAssumption from the sprint spec: the requireRole audit entry is written as a structured JSON line to stdout (consistent with NFR-A-004's request-log channel) so tests can capture it via stdout interception.\n\nNo new routes are wired here — the middlewares are exported for use by `doctor.spec.md` and `patient.spec.md`. Add a smoke route or keep the export-only surface minimal so the module can be imported by downstream slices without modifying app.ts further.",
+          "project_context": "middleware.ts lives in apps/api/src/auth/ alongside jwt.ts, login.ts, and requestLog.ts created in s0-w2-t01. Import `verifyAuthToken` from `'./jwt.js'` (ESM .js suffix). Hono middlewares are typed as `MiddlewareHandler` and access context via the `c` argument; use `c.set('userId', ...)` / `c.set('role', ...)` to attach claims to `c.var` so downstream handlers can read `c.get('userId')` and `c.get('role')`. Custom error responses follow the pattern established in apps/api/src/app.ts: `return c.json({error:'UNAUTHENTICATED'}, 401)` and `return c.json({error:'FORBIDDEN'}, 403)`. The audit log on `requireRole` rejection must be a structured JSON line to stdout (consistent with the requestLog pattern in s0-w2-t01) containing at minimum `userId`, `role`, `route`, `timestamp`, and `level:'warn'`. This module is export-only; it does not register routes and does not need to modify app.ts.",
+          "target_files": [
+            {
+              "path": "apps/api/src/auth/middleware.ts",
+              "action": "create"
+            }
+          ],
+          "depends_on": [
+            "s0-w2-t01"
+          ],
+          "acceptance_criteria": [
+            "A request to a protected route with no Authorization header is rejected by `requireAuth` with HTTP 401 { error: 'UNAUTHENTICATED' }; the downstream handler spy is never invoked.",
+            "A token signed with a secret other than env.JWT_SECRET is rejected by `requireAuth` with HTTP 401 { error: 'UNAUTHENTICATED' }.",
+            "A token whose `exp` is in the past is rejected by `requireAuth` with HTTP 401 { error: 'UNAUTHENTICATED' } regardless of when it was issued.",
+            "An Authorization header whose scheme is not `Bearer ` (e.g. `Basic dXNlcjpwYXNz`) is rejected by `requireAuth` with HTTP 401 { error: 'UNAUTHENTICATED' }.",
+            "An Authorization header with a lowercase `bearer ` scheme and a valid token is accepted; the downstream handler runs.",
+            "On a valid token, `c.get('userId')` and `c.get('role')` reflect the JWT payload exactly (e.g. { userId: 42, role: 'doctor' }).",
+            "`requireRole('doctor')` invoked behind `requireAuth` with a patient token returns HTTP 403 { error: 'FORBIDDEN' } and the downstream handler is never invoked.",
+            "On role mismatch, `requireRole` writes a JSON-parseable line to stdout containing userId, role, and route matching the rejected request.",
+            "`requireRole('doctor')` with a doctor token allows the request through; the downstream handler runs exactly once.",
+            "End-to-end: a clean DB seeded at boot lets a seeded patient log in, and the returned bearer token unlocks a trivial protected endpoint that echoes userId/role from the JWT payload."
+          ],
+          "verification_commands": [
+            "pnpm --filter @app/api typecheck",
+            "pnpm --filter @app/api test src/auth/middleware.test.ts",
+            "pnpm --filter @app/api test src/auth/auth.integration.test.ts"
+          ],
+          "references": [
+            "apps/api/src/app.ts",
+            "apps/api/src/app.test.ts",
+            "apps/api/src/env.ts"
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": "Single sprint with four sequential waves (Schema & Config -> User Seed -> Login & JWT -> Auth Middleware) matching the natural dependency chain. README.md is touched by both s0-w1-t01 (seeded credentials) and s0-w2-t01 (login curl example), which is why those tasks live in different waves to avoid a same-wave file conflict. Test depends_on edges have been remapped from original ids to finalized ids; verification commands are restricted to the test files this sprint creates and the existing pnpm scripts (`typecheck`, `test`) -- there is no lint command in this repo."
+}

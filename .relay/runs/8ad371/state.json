@@ -1,0 +1,97 @@
+{
+  "runId": "8ad371",
+  "flowName": "plan-sprint",
+  "flowVersion": "0.5.0",
+  "startedAt": "2026-05-08T12:45:43.986Z",
+  "updatedAt": "2026-05-08T13:10:57.772Z",
+  "input": {
+    "specPath": "docs/specs/auth.spec.md"
+  },
+  "steps": {
+    "discover-codebase": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:45:44.034Z",
+      "completedAt": "2026-05-08T12:46:28.680Z",
+      "handoffs": [
+        "codebase_facts"
+      ]
+    },
+    "analyze-spec-tasks": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:46:28.689Z",
+      "completedAt": "2026-05-08T12:48:06.371Z",
+      "handoffs": [
+        "tasks"
+      ]
+    },
+    "analyze-spec-tests": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:46:28.689Z",
+      "completedAt": "2026-05-08T12:48:15.865Z",
+      "handoffs": [
+        "tests"
+      ]
+    },
+    "spec-barrier": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:48:15.881Z",
+      "completedAt": "2026-05-08T12:48:15.887Z"
+    },
+    "enrich-tasks": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:48:15.898Z",
+      "completedAt": "2026-05-08T12:49:51.478Z",
+      "handoffs": [
+        "enriched_tasks"
+      ]
+    },
+    "enrich-tests": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:48:15.898Z",
+      "completedAt": "2026-05-08T12:51:09.938Z",
+      "handoffs": [
+        "enriched_tests"
+      ]
+    },
+    "enrichment-barrier": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:51:09.952Z",
+      "completedAt": "2026-05-08T12:51:09.958Z"
+    },
+    "plan-waves": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:51:09.968Z",
+      "completedAt": "2026-05-08T12:57:40.651Z",
+      "handoffs": [
+        "wave_plan"
+      ]
+    },
+    "compose-sprints": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:57:40.666Z",
+      "completedAt": "2026-05-08T13:02:53.242Z",
+      "handoffs": [
+        "composed_sprints"
+      ]
+    },
+    "write-sprints": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T13:02:53.249Z",
+      "completedAt": "2026-05-08T13:10:57.756Z",
+      "handoffs": [
+        "plan"
+      ]
+    }
+  },
+  "status": "succeeded"
+}

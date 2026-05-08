@@ -1,0 +1,217 @@
+{
+  "enriched_tasks": [
+    {
+      "id": "task-01",
+      "name": "Add JWT_SECRET to env schema",
+      "description": "Extend the Zod schema in `apps/api/src/env.ts` with a required, non-empty `JWT_SECRET` string so the application refuses to boot when it is missing or empty. Satisfies NFR-A-003.\n\nThis is the smallest possible change but must land first because every JWT signing/verification path imports `env.JWT_SECRET`.",
+      "target_files": [
+        {
+          "path": "apps/api/src/env.ts",
+          "action": "update"
+        },
+        {
+          "path": "apps/api/.env.example",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Existing `envSchema` parsing API_PORT, DATABASE_URL, NODE_ENV at module load time.",
+      "output": "`env.JWT_SECRET: string` (min length 1) is exported and the process throws at startup when JWT_SECRET is unset/empty; `.env.example` documents the variable.",
+      "project_context": "Env validation lives in `apps/api/src/env.ts`. The file imports `dotenv/config` and defines a single `z.object({...})` passed to `envSchema.parse(process.env)`; it exports both `env` (the parsed result) and `Env` (the inferred type). Add `JWT_SECRET: z.string().min(1)` to the existing object — no other file changes are needed for the schema itself.\n\n`apps/api/.env.example` currently lists only `API_PORT=3001` and `DATABASE_URL=postgres://app:app@localhost:5432/app`. Append `JWT_SECRET=your-super-secret-key-here` with a placeholder value so a new developer can copy the file to `.env` and boot.\n\nExemplar: `apps/api/src/env.ts` (full file — only ~14 lines)."
+    },
+    {
+      "id": "task-02",
+      "name": "Extend users table with passwordHash and role + migration",
+      "description": "Update the Drizzle schema in `apps/api/src/db/schema.ts` so the `users` table has a `password_hash` text column (NOT NULL) and a `role` column constrained to `'patient' | 'doctor'` (pgEnum or text+check). Re-export updated `User` / `NewUser` types. Generate the migration into `apps/api/drizzle/` via `pnpm --filter @app/api db:generate`. Satisfies FR-A-001 (storage shape) and FR-A-002 (role claim source).\n\nNo data backfill is required because the table is currently empty in the seeded dev database; the seed task populates rows after the migration runs.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/schema.ts",
+          "action": "update"
+        },
+        {
+          "path": "apps/api/drizzle/0000_auth_users.sql",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/drizzle/meta/_journal.json",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Existing `users` table with id/email/name/createdAt; drizzle-kit configured via `apps/api/drizzle.config.ts`.",
+      "output": "Updated `users` pgTable with `passwordHash` and `role` columns, exported `UserRole` type, and a generated migration file under `apps/api/drizzle/` that creates the new columns/enum.",
+      "project_context": "Schema definitions live in `apps/api/src/db/schema.ts`. The file imports from `drizzle-orm/pg-core` (`pgTable`, `serial`, `text`, `timestamp`) and currently declares one table (`users` with id/email/name/createdAt). Types are derived via `$inferSelect` / `$inferInsert` exported as `User` / `NewUser`.\n\nAdd a `pgEnum` for role (e.g. `export const userRoleEnum = pgEnum('user_role', ['patient', 'doctor'])`) and two new columns on `users`: `passwordHash: text('password_hash').notNull()` and `role: userRoleEnum('role').notNull()`. Re-export a `UserRole` type inferred from the enum values.\n\ndrizzle-kit is configured in `apps/api/drizzle.config.ts` (`schema: './src/db/schema.ts'`, `out: './drizzle'`, `dialect: 'postgresql'`). After editing schema.ts, run `pnpm --filter @app/api db:generate` to produce the SQL migration and `apps/api/drizzle/meta/_journal.json`. The `apps/api/drizzle/` directory currently contains only a `.gitkeep`.\n\nExemplars: `apps/api/src/db/schema.ts` (existing table shape), `apps/api/drizzle.config.ts` (output location and dialect)."
+    },
+    {
+      "id": "task-03",
+      "name": "Add bcrypt password hashing utility",
+      "description": "Create `apps/api/src/auth/password.ts` exporting `hashPassword(plain: string): Promise<string>` and `verifyPassword(plain: string, hash: string): Promise<boolean>` backed by `bcrypt` with a cost factor of 10 (NFR-A-002). Add `bcrypt` and `@types/bcrypt` to `apps/api/package.json` dependencies.\n\nKept as a tiny, framework-free module so the seed script and the login handler both import it without coupling.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/password.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/package.json",
+          "action": "update"
+        }
+      ],
+      "depends_on": [],
+      "input": "No existing crypto utilities; bcrypt is not yet a dependency.",
+      "output": "`hashPassword` and `verifyPassword` exports plus bcrypt added to dependencies in the @app/api package.",
+      "project_context": "There is no `apps/api/src/auth/` directory yet — this task creates it. Place `password.ts` at `apps/api/src/auth/password.ts`.\n\nThe module should be a plain TypeScript file (no Hono, no db): import bcrypt and export two async functions. Cost factor 10 (`bcrypt.hash(plain, 10)`).\n\nAdd `bcrypt` to `dependencies` and `@types/bcrypt` to `devDependencies` in `apps/api/package.json`. The existing dependency block (hono, @hono/zod-validator, drizzle-orm, postgres, zod, dotenv) illustrates the format; devDependencies currently contain @types/node, drizzle-kit, tsx, typescript, vitest.\n\nExemplars: `apps/api/src/db/index.ts` (simple module-export pattern); `apps/api/package.json` (dependency block format)."
+    },
+    {
+      "id": "task-04",
+      "name": "Add JWT signing and verification utility",
+      "description": "Create `apps/api/src/auth/jwt.ts` exporting `signAuthToken({ userId, role }): string` (HS256, 24h expiry, payload `{userId, role, exp}`) and `verifyAuthToken(token: string): { userId: number, role: 'patient'|'doctor' }` that throws on invalid/expired/wrong-signature tokens. Pulls the secret from `env.JWT_SECRET`. Add `jsonwebtoken` and `@types/jsonwebtoken` to `apps/api/package.json`. Satisfies FR-A-002 token shape and FR-A-004 verification.\n\nIsolating this module lets both the login handler and the auth middleware depend on a single, testable surface.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/jwt.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/package.json",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-01"
+      ],
+      "input": "`env.JWT_SECRET` is now required and exported by task-01.",
+      "output": "`signAuthToken` and `verifyAuthToken` functions plus jsonwebtoken added to dependencies; signed tokens contain `userId`, `role`, and a 24h `exp` claim.",
+      "project_context": "Place `jwt.ts` at `apps/api/src/auth/jwt.ts` (same directory as `password.ts` from task-03; the `auth/` directory is new).\n\nImport `env` from `../env.js` — the exact same pattern used in `apps/api/src/db/index.ts` (`import { env } from '../env.js'`). After task-01 lands, `env.JWT_SECRET` is a non-empty string available at module load time.\n\nAdd `jsonwebtoken` to `dependencies` and `@types/jsonwebtoken` to `devDependencies` in `apps/api/package.json` (same format as the existing blocks).\n\nToken shape: HS256, payload `{ userId: number, role: 'patient'|'doctor' }`, 24h expiry. `verifyAuthToken` must throw on expired, wrong-signature, or malformed tokens (do not swallow errors).\n\nExemplars: `apps/api/src/env.ts` (shows env export); `apps/api/src/db/index.ts` (import pattern for env); `apps/api/package.json` (dependency block format)."
+    },
+    {
+      "id": "task-05",
+      "name": "Implement idempotent user seed routine",
+      "description": "Create `apps/api/src/db/seed.ts` that defines a fixed list of at least 5 patients and 3 doctors (stable email + plaintext-for-dev password + role) and inserts them into `users` using `INSERT … ON CONFLICT (email) DO NOTHING` so re-runs don't create duplicates and don't modify existing rows (FR-A-001, EC-A-001, AC-A-001, AC-A-002). Each row stores a `bcrypt` hash via `hashPassword` from task-03. Export `seedUsers(db): Promise<{ inserted: number }>` and a `SEEDED_CREDENTIALS` constant the README task can import.\n\nAlso add a `seed` script entry to `apps/api/package.json` that runs the seed module via tsx for manual invocation.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/db/seed.run.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/package.json",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-02",
+        "task-03"
+      ],
+      "input": "Updated `users` schema with passwordHash + role (task-02); `hashPassword` (task-03); existing `db` singleton from `apps/api/src/db/index.ts`.",
+      "output": "`seedUsers(db)` function plus a runnable `pnpm --filter @app/api seed` entrypoint that idempotently populates ≥5 patients and ≥3 doctors with bcrypt-hashed passwords.",
+      "project_context": "Two new files both live alongside the existing db files in `apps/api/src/db/`:\n- `seed.ts` exports `seedUsers(db)` and the `SEEDED_CREDENTIALS` constant. Import the `users` table from `./schema.js` and `hashPassword` from `../auth/password.js`. Use drizzle's `db.insert(users).values(...).onConflictDoNothing()` to satisfy the idempotency requirement.\n- `seed.run.ts` is the tsx entrypoint: import the `db` singleton from `./index.js` and call `seedUsers(db)`, then close the pool and exit.\n\nThe `db` singleton is exported from `apps/api/src/db/index.ts` (`export const db = drizzle(client, { schema })`). Import it as `import { db } from './index.js'`.\n\nAdd `\"seed\": \"tsx src/db/seed.run.ts\"` to the `scripts` block in `apps/api/package.json`. Existing scripts use `tsx` for dev and db commands — follow that pattern.\n\nFixed credentials per the spec ambiguity resolution: patient1@medbridge.test … patient5@medbridge.test and doctor1@medbridge.test … doctor3@medbridge.test, each with a memorable plaintext password stored as bcrypt hash (cost 10).\n\nExemplars: `apps/api/src/db/index.ts` (db singleton and schema import); `apps/api/package.json` (scripts block format)."
+    },
+    {
+      "id": "task-06",
+      "name": "Wire seed into application startup",
+      "description": "Update `apps/api/src/index.ts` so the application invokes `seedUsers(db)` before `serve(...)` starts accepting connections, ensuring a freshly booted environment is demoable without a separate command (Definition of Done item; AC-A-001). The call must respect NFR-A-005 (≤10s) and tolerate already-seeded databases without errors thanks to task-05's idempotency.\n\nKeep the change limited to the boot script — the in-process `createApp()` factory used by tests stays seed-free so unit tests don't hit the real DB.",
+      "target_files": [
+        {
+          "path": "apps/api/src/index.ts",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-05"
+      ],
+      "input": "`seedUsers` from task-05; existing index.ts that constructs the app and calls `serve`.",
+      "output": "Boot path that runs `seedUsers(db)` before `serve(...)` and logs how many users were inserted.",
+      "project_context": "`apps/api/src/index.ts` currently does three things: imports `createApp` from `./app.js`, imports `env` from `./env.js`, then calls `serve({ fetch: app.fetch, port: env.API_PORT }, callback)`. The whole file is ~9 lines.\n\nAdd two imports: `db` from `./db/index.js` and `seedUsers` from `./db/seed.ts` (once task-05 is done). Wrap `serve(...)` in an async IIFE or top-level await: call `await seedUsers(db)`, log the result, then call `serve(...)`.\n\nDo NOT touch `apps/api/src/app.ts` (`createApp()`) — keeping the factory seed-free is required so `apps/api/src/app.test.ts` can call `createApp()` without a live DB.\n\nExemplar: `apps/api/src/index.ts` (full file — only ~9 lines; shows exact import style with `.js` extensions)."
+    },
+    {
+      "id": "task-07",
+      "name": "Implement POST /auth/login route",
+      "description": "Inside `createApp()` in `apps/api/src/app.ts`, register `POST /auth/login` with `zValidator('json', loginSchema)` where `loginSchema` enforces RFC 5322 email and a non-empty password (VR-A-001). The handler looks up the user by email, runs `verifyPassword`, and on success returns 200 with `{ token, userId, role }` using `signAuthToken` (FR-A-002, AC-A-003). On unknown email or wrong password it returns the byte-identical 401 `{\"error\":\"INVALID_CREDENTIALS\"}` (FR-A-003, EC-A-002, AC-A-004, AC-A-005). Validation errors return 422 `{\"error\":\"VALIDATION_ERROR\",\"fields\":{...}}` and short-circuit before any DB lookup (EH-A-003, AC-A-006). Malformed JSON bodies return 400 `{\"error\":\"MALFORMED_JSON\"}` via an `app.onError`/body-parse hook (VR-A-002, EH-A-004). Add a per-request structured JSON log line (timestamp, level, requestId, userId-or-null, route, statusCode, durationMs) for `/auth/login` only and ensure no password is logged (NFR-A-004). Extract the route into `apps/api/src/auth/handlers/login.ts` for tidiness, but mount it from `createApp()`.\n\nThe handler depends on the schema, password util, JWT util, and env, but not on the auth middleware (login is public per AUTH-A-001).",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/handlers/login.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/schemas.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/app.ts",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-02",
+        "task-03",
+        "task-04"
+      ],
+      "input": "Updated users schema (task-02), `verifyPassword` (task-03), `signAuthToken` (task-04), env.JWT_SECRET (task-01), existing Hono `createApp()` factory.",
+      "output": "Mounted `POST /auth/login` returning 200/401/422/400 per spec with a structured JSON log line per request.",
+      "project_context": "Routes are registered inside `createApp()` in `apps/api/src/app.ts`. The existing `POST /echo` route illustrates the exact pattern: define a Zod schema, apply `zValidator('json', schema)` inline on the route, then access `c.req.valid('json')` in the handler body — the middleware short-circuits on validation failure before handler code runs.\n\n`apps/api/src/auth/schemas.ts` should export `loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) })`. The `auth/handlers/login.ts` file exports the handler function; `app.ts` imports and mounts it.\n\nImport `db` from `./db/index.js`, `verifyPassword` from `./auth/password.js`, `signAuthToken` from `./auth/jwt.js`. All use `.js` extensions (ESM, `\"type\": \"module\"` in package.json).\n\nFor the requestId (spec ambiguity resolution): generate a UUID v4 per request in a small inline middleware before the login handler, storing it via `c.set('requestId', ...)`. Reuse `x-request-id` header when present.\n\nError responses: 401 → `{ error: 'INVALID_CREDENTIALS' }`, 422 → `{ error: 'VALIDATION_ERROR', fields: {...} }`, 400 → `{ error: 'MALFORMED_JSON' }`. The 422 hook must be wired via zValidator's second argument callback or `app.onError`. The 400 for malformed JSON needs an `app.onError` guard checking for JSON parse errors.\n\nExemplars: `apps/api/src/app.ts` (createApp factory, zValidator usage, middleware registration); `apps/api/src/db/index.ts` (db import pattern)."
+    },
+    {
+      "id": "task-08",
+      "name": "Implement JWT verification middleware",
+      "description": "Create `apps/api/src/auth/middleware/requireAuth.ts` exporting a Hono middleware that reads the `Authorization` header, requires a case-insensitive `Bearer ` prefix (EC-A-004), and calls `verifyAuthToken`. On success it sets `c.set('auth', { userId, role })` for downstream handlers; on missing/invalid/expired tokens or wrong signature it returns 401 `{\"error\":\"UNAUTHENTICATED\"}` and short-circuits (FR-A-004, EH-A-001, EC-A-003, EC-A-004, AC-A-007, AC-A-008).\n\nAlso declare a typed `Variables` augmentation so `c.get('auth')` is strongly typed across the codebase. The middleware is exported as a reusable module per Definition of Done — it is NOT applied globally inside `createApp()`; downstream features mount it on their own sub-routers.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware/requireAuth.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/types.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "task-04"
+      ],
+      "input": "`verifyAuthToken` from task-04; existing Hono context shape.",
+      "output": "Reusable `requireAuth` middleware that attaches `{userId, role}` to context or returns 401 `UNAUTHENTICATED`.",
+      "project_context": "No `apps/api/src/auth/middleware/` directory exists yet. Create both the directory and the two files.\n\n`apps/api/src/auth/types.ts` should declare the `Variables` type used to augment the Hono context: `type AuthVariables = { auth: { userId: number; role: 'patient' | 'doctor' }; requestId: string }`. Export this type so both middleware and handlers can reference `Hono<{ Variables: AuthVariables }>`.\n\n`requireAuth.ts` imports `verifyAuthToken` from `../jwt.js` (task-04) and `AuthVariables` from `../types.js`. The middleware is a Hono `MiddlewareHandler`; it reads `c.req.header('authorization')`, checks for `Bearer ` prefix (case-insensitive), strips the prefix, calls `verifyAuthToken`, and either calls `await next()` with `c.set('auth', ...)` or returns `c.json({ error: 'UNAUTHENTICATED' }, 401)`.\n\nAll imports use `.js` extensions (ESM module). Middleware is exported as a named export, not applied inside `createApp()` — downstream sub-routers mount it.\n\nExemplars: `apps/api/src/app.ts` (how middleware is composed with `app.use()`); `apps/api/src/auth/jwt.ts` (import target, created by task-04)."
+    },
+    {
+      "id": "task-09",
+      "name": "Implement requireRole middleware with audit logging",
+      "description": "Create `apps/api/src/auth/middleware/requireRole.ts` exporting `requireRole(role: 'patient' | 'doctor')` returning a Hono middleware that reads `c.get('auth')` (set by `requireAuth`) and returns 403 `{\"error\":\"FORBIDDEN\"}` when the role does not match (FR-A-005, EH-A-002, AC-A-009). On a 403 it emits a structured JSON audit log line containing `userId`, `role`, and `route`. Trusts the JWT role claim and never re-queries the DB (AUTH-A-003).\n\nThis middleware is composed after `requireAuth`; if `c.get('auth')` is absent it returns 401 `UNAUTHENTICATED` defensively so misordered usage still fails closed.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware/requireRole.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "task-08"
+      ],
+      "input": "`requireAuth` middleware that sets `c.get('auth')` (task-08).",
+      "output": "Reusable `requireRole(role)` middleware that returns 403 `FORBIDDEN` with an audit log entry on role mismatch.",
+      "project_context": "Place `requireRole.ts` in `apps/api/src/auth/middleware/` alongside `requireAuth.ts` (created by task-08).\n\nImport `AuthVariables` from `../types.js` (task-08) to type `c.get('auth')`. The function signature is `requireRole(allowedRole: 'patient' | 'doctor'): MiddlewareHandler` — a factory returning a middleware closure.\n\nAudit log format: emit a single `JSON.stringify({...})` line to `process.stdout` with `level: 'audit'`, `userId`, `role` (the user's actual role), `allowedRole` (the required role), `route: c.req.path`, and `timestamp: new Date().toISOString()`. Per the spec ambiguity resolution, this goes to stdout alongside normal request logs — no separate sink.\n\nDefensive 401 path: if `c.get('auth')` is undefined (middleware mounted out of order), return `c.json({ error: 'UNAUTHENTICATED' }, 401)` before checking the role.\n\nExemplars: `apps/api/src/auth/middleware/requireAuth.ts` (task-08, same directory and pattern); `apps/api/src/auth/types.ts` (task-08, AuthVariables type)."
+    },
+    {
+      "id": "task-10",
+      "name": "Document seeded credentials and JWT_SECRET",
+      "description": "Update the repository README (or create `apps/api/README.md` if a per-package README is the established pattern) with: (a) the seeded credentials for at least one patient and one doctor verbatim from `SEEDED_CREDENTIALS`, (b) how to obtain a token via `POST /auth/login` using `curl`, (c) how to run the seed manually, and (d) the required `JWT_SECRET` environment variable referencing `.env.example`. Satisfies FR-A-006 and AC-A-010.\n\nAlso ensure `.env.example` from task-01 lists `JWT_SECRET` with a placeholder value plus `DATABASE_URL` and `API_PORT` so a new developer can copy it to `.env` and boot the prototype.",
+      "target_files": [
+        {
+          "path": "apps/api/README.md",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/.env.example",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-05",
+        "task-07"
+      ],
+      "input": "`SEEDED_CREDENTIALS` constant from task-05; finalised login contract from task-07; `.env.example` scaffolded by task-01.",
+      "output": "README section listing seeded patient + doctor credentials, a curl example for `/auth/login`, and `.env.example` documenting `JWT_SECRET`.",
+      "project_context": "There is no `apps/api/README.md` yet. Create it at `apps/api/README.md`.\n\n`apps/api/.env.example` currently contains only `API_PORT=3001` and `DATABASE_URL=postgres://app:app@localhost:5432/app`. After task-01 adds `JWT_SECRET` to the Zod env schema, this file must be updated to include `JWT_SECRET=your-super-secret-key-here` so developers copying `.env.example` → `.env` get a working template. Note: if task-01 has already added JWT_SECRET to `.env.example`, this task only verifies it and does not duplicate.\n\nThe README must include verbatim credentials from `SEEDED_CREDENTIALS` (exported from `apps/api/src/db/seed.ts`, task-05). Minimum: one patient (e.g. `patient1@medbridge.test`) and one doctor (e.g. `doctor1@medbridge.test`) with their plaintext dev passwords.\n\nInclude a curl snippet targeting `POST /auth/login` (the route from task-07): `curl -s -X POST http://localhost:3001/auth/login -H 'Content-Type: application/json' -d '{\"email\":\"...\",\"password\":\"...\"}'`.\n\nInclude the manual seed command: `pnpm --filter @app/api seed`.\n\nExemplars: `apps/api/.env.example` (existing format, 2 lines); root `README.md` if it exists and establishes a per-repo documentation style."
+    }
+  ],
+  "skipped_tasks": []
+}

@@ -1,0 +1,538 @@
+{
+  "feature_name": "auth",
+  "tests": [
+    {
+      "id": "test-01",
+      "name": "seeds at least 5 patients and 3 doctors into an empty user table",
+      "description": "Verifies FR-A-001 / AC-A-001: running the seed routine against a clean database inserts the fixed roster of users with bcrypt-hashed passwords and correct roles. This is the foundational integration seam every other auth test depends on.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Truncate the users table, then invoke the exported seed function (e.g. await seedUsers(db)).",
+      "output": "users table contains >= 5 rows with role='patient' and >= 3 rows with role='doctor'; every row has a non-empty bcrypt hash starting with '$2' in the password column and no plaintext password.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-01",
+        "task-02",
+        "task-03"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-02",
+      "name": "seed routine is idempotent on re-run",
+      "description": "Verifies FR-A-001 / AC-A-002: running the seed twice does not duplicate users or modify existing rows. Protects boot-time idempotency.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01"
+      ],
+      "input": "Run the seed function twice in succession against the same database.",
+      "output": "Total user count is identical after the second run; each seeded row's id, email, password hash, and createdAt are unchanged compared to a snapshot taken after the first run.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-03"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-03",
+      "name": "seed inserts only missing users when database is partially seeded",
+      "description": "Verifies EC-A-001: with a partial seed state (some seeded users already present, others absent), the seed inserts only the missing users without touching existing rows.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01"
+      ],
+      "input": "Truncate users; manually insert one of the seed patients with a known id and timestamp; run the seed routine.",
+      "output": "All other seed users are inserted; the pre-existing patient row is unchanged (same id, password hash, createdAt) and not duplicated.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-03"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-04",
+      "name": "POST /auth/login returns 200 with token, userId, and role for valid patient credentials",
+      "description": "Verifies FR-A-002 / AC-A-003: a seeded patient can log in and receives a signed JWT containing userId, role='patient', and a 24h exp claim.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01"
+      ],
+      "input": "POST /auth/login with body { email: '<seeded patient email>', password: '<seeded plaintext>' } and content-type application/json against createApp().",
+      "output": "HTTP 200; JSON body { token: string, userId: number, role: 'patient' }; jwt.verify(token, JWT_SECRET) returns a payload with userId === response.userId, role === 'patient', and exp - iat === 86400 (±5s).",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-04",
+        "task-05",
+        "task-06"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-05",
+      "name": "POST /auth/login returns 200 with role='doctor' for valid doctor credentials",
+      "description": "Verifies FR-A-002: doctor role flows through login and into the JWT claim, mirroring AC-A-003 for the doctor role.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01"
+      ],
+      "input": "POST /auth/login with body { email: '<seeded doctor email>', password: '<seeded plaintext>' }.",
+      "output": "HTTP 200; body.role === 'doctor'; decoded JWT payload.role === 'doctor'.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-04",
+        "task-05",
+        "task-06"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-06",
+      "name": "POST /auth/login returns 401 INVALID_CREDENTIALS for wrong password on a known email",
+      "description": "Verifies FR-A-003 / AC-A-004: a seeded user with the wrong password is rejected with the standard credentials error and no token.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01"
+      ],
+      "input": "POST /auth/login with body { email: '<seeded doctor email>', password: 'definitely-wrong' }.",
+      "output": "HTTP 401; body deep-equals { error: 'INVALID_CREDENTIALS' }; response contains no 'token' field.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-04",
+        "task-05"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-07",
+      "name": "POST /auth/login returns identical 401 INVALID_CREDENTIALS for unknown email",
+      "description": "Verifies FR-A-003 / EC-A-002 / AC-A-005: the response for unknown-email is byte-identical (status, body, headers other than requestId) to the wrong-password response, preventing user enumeration.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-06"
+      ],
+      "input": "Two requests: (a) POST /auth/login { email: 'nobody@example.com', password: 'whatever' }; (b) POST /auth/login { email: '<seeded doctor email>', password: 'wrong' }. Compare both responses.",
+      "output": "Both responses return HTTP 401 with body { error: 'INVALID_CREDENTIALS' }; the set of response header names and values (excluding any requestId/x-request-id header) are equal between the two responses.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-05"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-08",
+      "name": "POST /auth/login returns 422 VALIDATION_ERROR for malformed email",
+      "description": "Verifies VR-A-001 / EH-A-003 / AC-A-006: a syntactically invalid email is rejected with 422 and the offending field is named, before any DB lookup runs.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "POST /auth/login with body { email: 'not-an-email', password: 'somepassword' }; spy on the users-table query function.",
+      "output": "HTTP 422; body deep-equals { error: 'VALIDATION_ERROR', fields: { email: <non-empty string> } }; the users-table query spy is never called.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-04",
+        "task-05"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-09",
+      "name": "POST /auth/login returns 422 VALIDATION_ERROR for empty password",
+      "description": "Verifies VR-A-001: an empty password fails validation and the response lists only the password field.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "POST /auth/login with body { email: 'a@b.com', password: '' }.",
+      "output": "HTTP 422; body deep-equals { error: 'VALIDATION_ERROR', fields: { password: <non-empty string> } }; 'email' key is absent from fields.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-04",
+        "task-05"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-10",
+      "name": "POST /auth/login returns 400 MALFORMED_JSON for invalid JSON body",
+      "description": "Verifies VR-A-002 / EH-A-004: a syntactically invalid JSON body is rejected with 400 before any handler logic runs.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "POST /auth/login with content-type application/json and a raw body of '{not-json'.",
+      "output": "HTTP 400; body deep-equals { error: 'MALFORMED_JSON' }.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-05",
+        "task-09"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-11",
+      "name": "login response and persisted record never expose plaintext passwords",
+      "description": "Verifies NFR-A-002: passwords are bcrypt-hashed at rest and never appear in the login response or stdout logs.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01",
+        "test-04"
+      ],
+      "input": "Capture stdout; POST /auth/login with valid credentials; query the seeded user row directly.",
+      "output": "Response body JSON does not contain the plaintext password substring; the persisted password column starts with '$2' (bcrypt) and is not equal to the plaintext; captured stdout does not contain the plaintext password.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-03",
+        "task-05",
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-12",
+      "name": "application fails to boot when JWT_SECRET is missing or empty",
+      "description": "Verifies NFR-A-003: createApp / env loading throws when JWT_SECRET is absent or empty so misconfiguration is detected immediately.",
+      "target_files": [
+        {
+          "path": "apps/api/src/env.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Two scenarios: (a) delete process.env.JWT_SECRET and re-import the env module; (b) set process.env.JWT_SECRET = '' and re-import.",
+      "output": "Both scenarios throw a ZodError (or equivalent validation error from envSchema.parse) referencing JWT_SECRET; createApp() never returns successfully in either case.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-07"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-13",
+      "name": "protected route returns 401 UNAUTHENTICATED when Authorization header is missing",
+      "description": "Verifies FR-A-004 / EH-A-001 / AC-A-007: the JWT middleware rejects requests with no Authorization header and never calls downstream handlers.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [],
+      "input": "Mount a trivial protected GET /__test/protected route on a Hono app behind the JWT middleware that calls a spy handler. Issue GET /__test/protected with no Authorization header.",
+      "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }; the downstream handler spy is never invoked.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-14",
+      "name": "JWT middleware returns 401 UNAUTHENTICATED for tokens signed with a different secret",
+      "description": "Verifies AC-A-008 / EH-A-001: tokens signed with the wrong secret are rejected by signature verification.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-13"
+      ],
+      "input": "Sign a token with payload { userId: 1, role: 'patient' } using secret 'WRONG_SECRET'. GET /__test/protected with header Authorization: 'Bearer <token>'.",
+      "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-15",
+      "name": "JWT middleware returns 401 UNAUTHENTICATED for expired tokens",
+      "description": "Verifies EC-A-003: a JWT past its 24-hour expiry is rejected regardless of when it was issued.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-13"
+      ],
+      "input": "Sign a token with the correct JWT_SECRET but with exp set to Math.floor(Date.now()/1000) - 60. GET /__test/protected with that token.",
+      "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-16",
+      "name": "JWT middleware returns 401 UNAUTHENTICATED when Authorization scheme is not 'Bearer '",
+      "description": "Verifies EC-A-004: an Authorization header that does not start with 'Bearer ' (case-insensitive) is treated as missing.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-13"
+      ],
+      "input": "GET /__test/protected with header Authorization: 'Basic dXNlcjpwYXNz'.",
+      "output": "HTTP 401; body deep-equals { error: 'UNAUTHENTICATED' }.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-17",
+      "name": "JWT middleware accepts 'Bearer' case-insensitively",
+      "description": "Verifies EC-A-004's case-insensitive clause: a lowercase scheme like 'bearer ' is still accepted when the token is valid.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-13"
+      ],
+      "input": "Sign a valid token; GET /__test/protected with header Authorization: 'bearer <token>'.",
+      "output": "HTTP 200 from the downstream handler; the handler spy is invoked exactly once with c.get('userId') and c.get('role') reflecting the JWT payload.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-18",
+      "name": "JWT middleware attaches userId and role from token to request context",
+      "description": "Verifies FR-A-004: on success, the middleware exposes userId and role via the Hono context for downstream handlers.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-17"
+      ],
+      "input": "Sign a token with payload { userId: 42, role: 'doctor' } and the correct secret; GET /__test/protected (whose handler echoes c.get('userId') and c.get('role')).",
+      "output": "HTTP 200; response body { userId: 42, role: 'doctor' }.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-19",
+      "name": "requireRole returns 403 FORBIDDEN when the token role does not match",
+      "description": "Verifies FR-A-005 / EH-A-002 / AC-A-009: a patient calling a doctor-gated route is rejected with 403 and the underlying handler does not run.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-17"
+      ],
+      "input": "Mount GET /__test/doctor-only behind requireRole('doctor') with a spy handler. Sign a valid token with role='patient' and call the route with it.",
+      "output": "HTTP 403; body deep-equals { error: 'FORBIDDEN' }; the spy handler is never invoked.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-08",
+        "task-10"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-20",
+      "name": "requireRole writes an audit log entry on rejection",
+      "description": "Verifies EH-A-002: a role-gate rejection produces an audit log entry containing userId, role, and route.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-19"
+      ],
+      "input": "Capture stdout while issuing a patient-token request to a doctor-gated route /__test/doctor-only.",
+      "output": "At least one captured stdout line is JSON-parseable and contains userId === <token userId>, role === 'patient', and route === '/__test/doctor-only'.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-10"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-21",
+      "name": "requireRole permits requests when the token role matches",
+      "description": "Verifies FR-A-005 happy path: a doctor token reaches a doctor-gated handler unchanged.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-17"
+      ],
+      "input": "Sign a valid token with role='doctor'; GET /__test/doctor-only with it.",
+      "output": "HTTP 200 from the spy handler; spy invoked exactly once.",
+      "type": "unit",
+      "verifies_task_ids": [
+        "task-10"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-22",
+      "name": "login emits a structured JSON log without the plaintext password",
+      "description": "Verifies NFR-A-004: every /auth/login request produces one structured JSON log line on stdout containing the documented fields and never the request password.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/login.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-04"
+      ],
+      "input": "Capture stdout while issuing POST /auth/login with body { email: '<seeded>', password: 'SuperSecret123!' }.",
+      "output": "Captured stdout contains exactly one JSON-parseable line for the login request with keys timestamp, level, requestId, userId (number or null), route='/auth/login', statusCode=200, durationMs (number); the line does NOT contain the substring 'SuperSecret123!'.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-05",
+        "task-11"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-23",
+      "name": "end-to-end: boot, seed, login, then call a protected endpoint with the issued token",
+      "description": "Verifies the integration seam required by Definition of Done: a clean DB is seeded at boot, a seeded patient logs in, and the returned token unlocks a trivial protected endpoint.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/auth.integration.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-01",
+        "test-04"
+      ],
+      "input": "Truncate users; call createApp() (which triggers seed); POST /auth/login as a seeded patient; then GET a trivial protected endpoint mounted under the JWT middleware using the returned bearer token.",
+      "output": "Login returns HTTP 200 with a token; the subsequent protected GET returns HTTP 200 and a body whose userId/role match the JWT payload.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-03",
+        "task-05",
+        "task-08",
+        "task-12"
+      ],
+      "project_context": ""
+    },
+    {
+      "id": "test-24",
+      "name": "README documents seeded credentials usable verbatim against POST /auth/login",
+      "description": "Verifies FR-A-006 / AC-A-010: at least one patient and one doctor email/password listed in the README log in successfully.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/readme-credentials.test.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "test-04"
+      ],
+      "input": "Read README.md; extract every {email,password} pair from the documented credentials section; POST /auth/login with each.",
+      "output": "At least one extracted patient credential returns HTTP 200 with role='patient'; at least one doctor credential returns HTTP 200 with role='doctor'.",
+      "type": "integration",
+      "verifies_task_ids": [
+        "task-13"
+      ],
+      "project_context": ""
+    }
+  ],
+  "ambiguities": [
+    {
+      "question": "The spec lists JWT_SECRET as the example env var name (NFR-A-003) but does not mandate it; should the implementation use exactly JWT_SECRET?",
+      "default_assumption": "Use JWT_SECRET as the env var name and add it to envSchema in apps/api/src/env.ts; tests assert env validation fails when it is missing or empty."
+    },
+    {
+      "question": "The spec does not specify the exact structured-log field for the login log line beyond a list of keys (timestamp, level, requestId, userId-or-null, route, statusCode, durationMs).",
+      "default_assumption": "Tests assert each of those keys is present on the log line and that 'route' === '/auth/login'; do not assert exact value formats beyond type."
+    },
+    {
+      "question": "The spec does not specify how the audit log entry for role-gate rejections is delivered (stdout vs separate sink).",
+      "default_assumption": "Audit log entries are emitted as structured JSON to stdout (same channel as other request logs) so tests can capture them via stdout interception."
+    },
+    {
+      "question": "The spec does not specify which library produces the bcrypt hashes nor whether seed plaintext passwords are stored alongside the hashes for tests.",
+      "default_assumption": "Use bcrypt with cost factor >= 10; expose the seeded plaintext credentials from a test fixture (e.g. apps/api/src/db/seed.ts exporting SEED_USERS) so tests can log in without re-deriving plaintext from hashes."
+    },
+    {
+      "question": "The spec does not specify whether seed runs automatically inside createApp() or via a separate entrypoint.",
+      "default_assumption": "Seed runs idempotently as part of application boot (invoked from index.ts and/or createApp wiring) so the integration tests in this list can call createApp() and immediately log in with seeded credentials."
+    }
+  ]
+}

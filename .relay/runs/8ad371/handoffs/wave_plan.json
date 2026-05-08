@@ -1,0 +1,251 @@
+{
+  "sprints": [
+    {
+      "sprint": 0,
+      "name": "Authentication Feature",
+      "goal": "Boot the API with pre-seeded demo users, expose POST /auth/login returning signed JWTs, and protect routes via JWT/role-gate middleware so any seeded patient or doctor can authenticate end-to-end.",
+      "waves": [
+        {
+          "wave": 0,
+          "name": "Schema & Config",
+          "task_assignments": [
+            {
+              "original_id": "task-01",
+              "finalized_id": "s0-w0-t01",
+              "depends_on_finalized": []
+            }
+          ],
+          "test_assignments": [
+            {
+              "original_id": "test-12",
+              "finalized_id": "s0-w0-test01",
+              "verifies_task_ids_finalized": [
+                "s0-w0-t01"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 1,
+          "name": "User Seed",
+          "task_assignments": [
+            {
+              "original_id": "task-02",
+              "finalized_id": "s0-w1-t01",
+              "depends_on_finalized": [
+                "s0-w0-t01"
+              ]
+            }
+          ],
+          "test_assignments": [
+            {
+              "original_id": "test-01",
+              "finalized_id": "s0-w1-test01",
+              "verifies_task_ids_finalized": [
+                "s0-w1-t01"
+              ]
+            },
+            {
+              "original_id": "test-02",
+              "finalized_id": "s0-w1-test02",
+              "verifies_task_ids_finalized": [
+                "s0-w1-t01"
+              ]
+            },
+            {
+              "original_id": "test-03",
+              "finalized_id": "s0-w1-test03",
+              "verifies_task_ids_finalized": [
+                "s0-w1-t01"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 2,
+          "name": "Login & JWT",
+          "task_assignments": [
+            {
+              "original_id": "task-03",
+              "finalized_id": "s0-w2-t01",
+              "depends_on_finalized": [
+                "s0-w0-t01"
+              ]
+            }
+          ],
+          "test_assignments": [
+            {
+              "original_id": "test-04",
+              "finalized_id": "s0-w2-test01",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-05",
+              "finalized_id": "s0-w2-test02",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-06",
+              "finalized_id": "s0-w2-test03",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-07",
+              "finalized_id": "s0-w2-test04",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-08",
+              "finalized_id": "s0-w2-test05",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-09",
+              "finalized_id": "s0-w2-test06",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-10",
+              "finalized_id": "s0-w2-test07",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-11",
+              "finalized_id": "s0-w2-test08",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-22",
+              "finalized_id": "s0-w2-test09",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            },
+            {
+              "original_id": "test-24",
+              "finalized_id": "s0-w2-test10",
+              "verifies_task_ids_finalized": [
+                "s0-w2-t01"
+              ]
+            }
+          ]
+        },
+        {
+          "wave": 3,
+          "name": "Auth Middleware",
+          "task_assignments": [
+            {
+              "original_id": "task-04",
+              "finalized_id": "s0-w3-t01",
+              "depends_on_finalized": [
+                "s0-w2-t01"
+              ]
+            }
+          ],
+          "test_assignments": [
+            {
+              "original_id": "test-13",
+              "finalized_id": "s0-w3-test01",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-14",
+              "finalized_id": "s0-w3-test02",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-15",
+              "finalized_id": "s0-w3-test03",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-16",
+              "finalized_id": "s0-w3-test04",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-17",
+              "finalized_id": "s0-w3-test05",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-18",
+              "finalized_id": "s0-w3-test06",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-19",
+              "finalized_id": "s0-w3-test07",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-20",
+              "finalized_id": "s0-w3-test08",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-21",
+              "finalized_id": "s0-w3-test09",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            },
+            {
+              "original_id": "test-23",
+              "finalized_id": "s0-w3-test10",
+              "verifies_task_ids_finalized": [
+                "s0-w3-t01"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assumptions": [
+    "Use HS256 with the secret loaded from env.JWT_SECRET.",
+    "Generate a UUID v4 per request inside the structured-logger middleware and attach it to the Hono context.",
+    "Write the requireRole audit entry as a structured JSON line to stdout, consistent with NFR-A-004's request-log channel.",
+    "Invoke seedUsers automatically during boot in index.ts; the same exported function can be reused by a script if added later.",
+    "Define 5 patients (patient1@medbridge.local through patient5@medbridge.local) and 3 doctors (doctor1@medbridge.local through doctor3@medbridge.local) with stable plaintext passwords like patient1pass / doctor1pass, all documented in the README.",
+    "Use JWT_SECRET as the env var name and add it to envSchema in apps/api/src/env.ts; tests assert env validation fails when it is missing or empty.",
+    "Tests assert each of the structured-log keys (timestamp, level, requestId, userId, route, statusCode, durationMs) is present on the log line and that route === '/auth/login'; do not assert exact value formats beyond type.",
+    "Audit log entries are emitted as structured JSON to stdout (same channel as other request logs) so tests can capture them via stdout interception.",
+    "Use bcrypt with cost factor >= 10; expose the seeded plaintext credentials from a test fixture (e.g. SEED_USERS exported from apps/api/src/db/seed.ts) so tests can log in without re-deriving plaintext from hashes.",
+    "Seed runs idempotently as part of application boot (invoked from index.ts and/or createApp wiring) so integration tests that call createApp() can immediately log in with seeded credentials."
+  ],
+  "dropped_tests": [],
+  "notes": "Single sprint with 4 sequential waves matching the natural dependency chain: schema → seed → login → middleware. Parallelism between task-02 and task-03 in a shared wave was ruled out because both update README.md, which is a target-file conflict. The enriched_tests used a finer-grained task numbering (up to task-13) than the 4-task plan; task IDs task-05 through task-13 do not appear in enriched_tasks or skipped_tasks. Rather than dropping the 15 tests whose verifies_task_ids resolved to empty after filtering, each was re-linked behaviorally to the actual implementing task (task-01 through task-04) because all target test files are new and the behaviors are unambiguously covered by the four tasks."
+}

@@ -1,0 +1,89 @@
+{
+  "stack": {
+    "language": "typescript",
+    "package_manager": "pnpm",
+    "frameworks": [
+      "hono",
+      "@hono/zod-validator",
+      "drizzle-orm",
+      "zod",
+      "postgres"
+    ],
+    "test_runner": "vitest",
+    "monorepo_layout": "pnpm-workspace"
+  },
+  "verification_commands": {
+    "typecheck": "pnpm --filter @app/api typecheck",
+    "test": "pnpm --filter @app/api test",
+    "lint": null
+  },
+  "conventions": [
+    {
+      "topic": "file_layout",
+      "rule": "Routes are registered inside createApp() in apps/api/src/app.ts; the factory is exported and consumed by index.ts which calls @hono/node-server's serve(). Per-feature handlers should be added inside createApp() or extracted as sub-Hono apps mounted there.",
+      "example_file": "apps/api/src/app.ts"
+    },
+    {
+      "topic": "file_layout",
+      "rule": "DB client is initialised once in apps/api/src/db/index.ts (drizzle + postgres.js), schema lives in apps/api/src/db/schema.ts, and both are re-exported from that module. New tables belong in schema.ts.",
+      "example_file": "apps/api/src/db/index.ts"
+    },
+    {
+      "topic": "file_layout",
+      "rule": "Environment variables are validated with a zod schema in apps/api/src/env.ts using dotenv/config import; the parsed env object is the single import used by the rest of the app. New env vars (e.g. JWT_SECRET) must be added to the envSchema there.",
+      "example_file": "apps/api/src/env.ts"
+    },
+    {
+      "topic": "naming",
+      "rule": "Source files use camelCase module names with .ts extension. Test files sit next to source files as <name>.test.ts (e.g. app.test.ts alongside app.ts). Imports inside the package use the .js extension suffix (ESM Node16 convention).",
+      "example_file": "apps/api/src/app.test.ts"
+    },
+    {
+      "topic": "testing",
+      "rule": "Vitest is the test runner. Tests use describe/it/expect from vitest. Integration-style tests call createApp() directly and use app.request() (Hono's built-in fetch-compatible test helper) — no HTTP server is started. Test files match src/**/*.{test,spec}.ts per vitest.config.ts.",
+      "example_file": "apps/api/src/app.test.ts"
+    },
+    {
+      "topic": "error_handling",
+      "rule": "Validation errors from @hono/zod-validator return HTTP 400 by default (Hono's default). Custom error shapes (e.g. INVALID_CREDENTIALS, UNAUTHENTICATED) must be returned via c.json({error:'...'}, statusCode) inside route handlers or middleware.",
+      "example_file": "apps/api/src/app.ts"
+    },
+    {
+      "topic": "dependency_injection",
+      "rule": "The db client is a module-level singleton exported from apps/api/src/db/index.ts; handlers import it directly. There is no DI container — dependencies are passed via module imports or function arguments.",
+      "example_file": "apps/api/src/db/index.ts"
+    }
+  ],
+  "target_areas": [
+    {
+      "area": "api app entry",
+      "directory": "apps/api/src",
+      "pattern_summary": "createApp() factory in app.ts wires Hono middleware and routes; index.ts starts the server via @hono/node-server. New auth routes (POST /auth/login) and middleware (JWT verification, role gate) are registered inside or alongside createApp(). env.ts holds zod-validated env vars including the forthcoming JWT_SECRET.",
+      "exemplar_files": [
+        "apps/api/src/app.ts",
+        "apps/api/src/index.ts",
+        "apps/api/src/env.ts"
+      ],
+      "kind": "mixed"
+    },
+    {
+      "area": "database schema and client",
+      "directory": "apps/api/src/db",
+      "pattern_summary": "schema.ts defines pgTable entities with drizzle-orm/pg-core; index.ts creates the drizzle client from env.DATABASE_URL. The users table exists but lacks password and role columns — these must be added for auth. Seed logic will also live here or in a sibling seed.ts file.",
+      "exemplar_files": [
+        "apps/api/src/db/schema.ts",
+        "apps/api/src/db/index.ts"
+      ],
+      "kind": "source"
+    },
+    {
+      "area": "api tests",
+      "directory": "apps/api/src",
+      "pattern_summary": "Test files sit alongside source as *.test.ts. Tests import createApp() and call app.request() for HTTP assertions. No separate test directory; vitest.config.ts includes all src/**/*.{test,spec}.ts.",
+      "exemplar_files": [
+        "apps/api/src/app.test.ts"
+      ],
+      "kind": "test"
+    }
+  ]
+}

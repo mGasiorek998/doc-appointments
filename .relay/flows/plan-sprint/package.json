@@ -1,0 +1,51 @@
+{
+  "name": "plan-sprint",
+  "version": "0.5.0",
+  "description": "Codebase-first sprint planner. Discovers stack/conventions before spec analysis, then runs parallel test/task analysis, parallel enrichment, and a three-step plan/compose/write pipeline. Emits sprint-<n>.json files under .relay/runs/<runId>/artifacts/sprints/ whose waves colocate tests with the tasks they verify.",
+  "type": "module",
+  "main": "./dist/flow.js",
+  "files": [
+    "dist",
+    "prompts",
+    "schemas",
+    "templates",
+    "examples",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "relay test ."
+  },
+  "peerDependencies": {
+    "@ganderbite/relay-core": "^0.3.0"
+  },
+  "devDependencies": {
+    "@ganderbite/relay-core": "^0.3.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.4.0"
+  },
+  "relay": {
+    "flowName": "plan-sprint",
+    "displayName": "plan-sprint",
+    "tags": [
+      "planning",
+      "sprint",
+      "decomposition",
+      "tasks",
+      "tests",
+      "fan-out",
+      "parallel"
+    ],
+    "estimatedCostUsd": {
+      "min": 0.3,
+      "max": 2
+    },
+    "estimatedDurationMin": {
+      "min": 5,
+      "max": 16
+    },
+    "audience": [
+      "dev"
+    ]
+  }
+}

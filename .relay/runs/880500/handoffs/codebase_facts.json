@@ -1,0 +1,91 @@
+{
+  "stack": {
+    "language": "typescript",
+    "package_manager": "pnpm",
+    "frameworks": [
+      "hono",
+      "@hono/node-server",
+      "@hono/zod-validator",
+      "drizzle-orm",
+      "postgres",
+      "zod",
+      "dotenv"
+    ],
+    "test_runner": "vitest",
+    "monorepo_layout": "pnpm-workspace"
+  },
+  "verification_commands": {
+    "typecheck": "pnpm --filter @app/api typecheck",
+    "test": "pnpm --filter @app/api test",
+    "lint": null
+  },
+  "conventions": [
+    {
+      "topic": "file_layout",
+      "rule": "All Hono routes are registered inside the createApp() factory exported from apps/api/src/app.ts; the factory is consumed by apps/api/src/index.ts for serving and by test files via app.request() without a live server.",
+      "example_file": "apps/api/src/app.ts"
+    },
+    {
+      "topic": "file_layout",
+      "rule": "Database schema definitions live in apps/api/src/db/schema.ts (drizzle pgTable calls, $inferSelect/$inferInsert type exports); the singleton db client is created in apps/api/src/db/index.ts and imported directly by consumers.",
+      "example_file": "apps/api/src/db/schema.ts"
+    },
+    {
+      "topic": "file_layout",
+      "rule": "Environment variables are parsed and validated with Zod at module load time in apps/api/src/env.ts; the module throws at startup if any required variable is missing or invalid, preventing silent misconfigurations.",
+      "example_file": "apps/api/src/env.ts"
+    },
+    {
+      "topic": "naming",
+      "rule": "Drizzle schema exports the table object (e.g., export const users) and derives TypeScript types via $inferSelect / $inferInsert named User / NewUser, following the pattern <Entity> / New<Entity>.",
+      "example_file": "apps/api/src/db/schema.ts"
+    },
+    {
+      "topic": "testing",
+      "rule": "Vitest test files are colocated with source as <name>.test.ts under apps/api/src/. Integration-style tests call createApp() and use Hono's app.request() (no real HTTP server, no supertest) with describe/it/expect from vitest.",
+      "example_file": "apps/api/src/app.test.ts"
+    },
+    {
+      "topic": "dependency_injection",
+      "rule": "The db singleton is a module-level export from apps/api/src/db/index.ts; route handlers import it directly — there is no DI container or constructor injection pattern.",
+      "example_file": "apps/api/src/db/index.ts"
+    },
+    {
+      "topic": "error_handling",
+      "rule": "Request body validation uses @hono/zod-validator via zValidator('json', schema) applied inline on each route; the middleware short-circuits the handler and returns 400 on schema failure before any handler logic runs.",
+      "example_file": "apps/api/src/app.ts"
+    }
+  ],
+  "target_areas": [
+    {
+      "area": "api app entry & routes",
+      "directory": "apps/api/src",
+      "pattern_summary": "createApp() in app.ts registers all Hono middleware (logger, cors) and routes; index.ts wires the app to @hono/node-server. New auth routes (POST /auth/login) and middleware (JWT verification, requireRole) should be added inside createApp() or imported sub-routers mounted there. Tests colocated as *.test.ts files use app.request().",
+      "exemplar_files": [
+        "apps/api/src/app.ts",
+        "apps/api/src/index.ts",
+        "apps/api/src/app.test.ts"
+      ],
+      "kind": "mixed"
+    },
+    {
+      "area": "database schema & client",
+      "directory": "apps/api/src/db",
+      "pattern_summary": "schema.ts declares drizzle pgTable definitions and exports $inferSelect/$inferInsert types. index.ts exports the drizzle db client singleton backed by postgres. Auth feature must extend schema.ts with password_hash, role columns on the users table (or add a new table) and re-export updated types.",
+      "exemplar_files": [
+        "apps/api/src/db/schema.ts",
+        "apps/api/src/db/index.ts"
+      ],
+      "kind": "source"
+    },
+    {
+      "area": "environment configuration",
+      "directory": "apps/api/src",
+      "pattern_summary": "env.ts uses Zod to parse and validate process.env at startup, exporting typed env constants. JWT_SECRET must be added to the Zod schema here so the app refuses to boot when it is missing.",
+      "exemplar_files": [
+        "apps/api/src/env.ts"
+      ],
+      "kind": "source"
+    }
+  ]
+}

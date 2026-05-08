@@ -1,0 +1,85 @@
+{
+  "runId": "880500",
+  "flowName": "plan-sprint",
+  "flowVersion": "0.5.0",
+  "startedAt": "2026-05-08T12:25:24.946Z",
+  "updatedAt": "2026-05-08T12:42:08.249Z",
+  "input": {
+    "specPath": "docs/specs/auth.spec.md"
+  },
+  "steps": {
+    "discover-codebase": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:25:24.992Z",
+      "completedAt": "2026-05-08T12:26:34.169Z",
+      "handoffs": [
+        "codebase_facts"
+      ]
+    },
+    "analyze-spec-tasks": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:26:34.182Z",
+      "completedAt": "2026-05-08T12:28:40.131Z",
+      "handoffs": [
+        "tasks"
+      ]
+    },
+    "analyze-spec-tests": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:26:34.182Z",
+      "completedAt": "2026-05-08T12:28:08.077Z",
+      "handoffs": [
+        "tests"
+      ]
+    },
+    "spec-barrier": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:28:40.146Z",
+      "completedAt": "2026-05-08T12:28:40.155Z"
+    },
+    "enrich-tasks": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:28:40.164Z",
+      "completedAt": "2026-05-08T12:31:51.393Z",
+      "handoffs": [
+        "enriched_tasks"
+      ]
+    },
+    "enrich-tests": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:28:40.165Z",
+      "completedAt": "2026-05-08T12:32:08.191Z",
+      "handoffs": [
+        "enriched_tests"
+      ]
+    },
+    "enrichment-barrier": {
+      "status": "succeeded",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:32:08.203Z",
+      "completedAt": "2026-05-08T12:32:08.213Z"
+    },
+    "plan-waves": {
+      "status": "failed",
+      "attempts": 1,
+      "startedAt": "2026-05-08T12:32:08.221Z",
+      "completedAt": "2026-05-08T12:42:08.229Z",
+      "errorMessage": "step \"plan-waves\" timed out after 600000ms"
+    },
+    "compose-sprints": {
+      "status": "pending",
+      "attempts": 0
+    },
+    "write-sprints": {
+      "status": "pending",
+      "attempts": 0
+    }
+  },
+  "status": "failed"
+}

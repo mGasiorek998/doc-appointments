@@ -1,0 +1,108 @@
+{
+  "enriched_tasks": [
+    {
+      "id": "task-01",
+      "name": "Extend user schema with password/role and add JWT_SECRET env",
+      "description": "Add `passwordHash` (text, not null) and `role` (text, not null, constrained to 'patient' | 'doctor') columns to the existing `users` Drizzle pgTable in apps/api/src/db/schema.ts so the seed and login flow have somewhere to read/write credentials and authorization data. Generate the corresponding Drizzle migration under apps/api/drizzle/. Extend the zod env schema in apps/api/src/env.ts to require a non-empty `JWT_SECRET` so the app refuses to boot without it (NFR-A-003), and document the variable in `.env.example`.\n\nThis task lays the data and configuration substrate for FR-A-001, FR-A-002, FR-A-004, and NFR-A-003. No business logic is added yet.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/schema.ts",
+          "action": "update"
+        },
+        {
+          "path": "apps/api/drizzle/0000_auth_users.sql",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/env.ts",
+          "action": "update"
+        },
+        {
+          ".env.example": ".env.example",
+          "path": ".env.example",
+          "action": "update"
+        }
+      ],
+      "depends_on": [],
+      "input": "Existing Drizzle `users` table with id/email/name/createdAt; existing zod envSchema with API_PORT/DATABASE_URL/NODE_ENV; empty apps/api/drizzle directory; no .env.example.",
+      "output": "Updated `users` pgTable exporting `User`/`NewUser` types with `passwordHash` and `role` columns, a runnable SQL migration that adds those columns (or creates the table on a clean DB), an `env` object that includes a validated `JWT_SECRET` and fails to load when the var is missing/empty, and a `.env.example` listing DATABASE_URL, API_PORT, and JWT_SECRET.",
+      "project_context": "Already in place: apps/api/src/db/schema.ts defines the `users` pgTable using drizzle-orm/pg-core with `serial`, `text`, and `timestamp` — it already exports `User` and `NewUser` types but has no `passwordHash` or `role` columns. apps/api/src/env.ts validates env with a zod envSchema (API_PORT, DATABASE_URL, NODE_ENV) via `import 'dotenv/config'`; the parsed `env` object is the only import used by the rest of the app. .env.example exists at the repo root with DATABASE_URL and API_PORT but no JWT_SECRET entry.\n\nRemaining: (1) In apps/api/src/db/schema.ts add `passwordHash: text('password_hash').notNull()` and `role: text('role').notNull()` (with a check constraint limiting values to 'patient' | 'doctor') to the `users` pgTable definition. (2) Create a SQL migration file under apps/api/drizzle/ (e.g. 0000_auth_users.sql) that ALTER TABLEs the columns onto an existing table and/or creates it from scratch on a clean DB — the drizzle directory currently contains only a .gitkeep. (3) In apps/api/src/env.ts add `JWT_SECRET: z.string().min(1)` to envSchema so the app throws on missing/empty value at boot. (4) Append `JWT_SECRET=your-secret-here` to .env.example. Imports inside the package use the .js extension suffix (ESM Node16 convention); see apps/api/src/db/index.ts for how the schema module is re-exported."
+    },
+    {
+      "id": "task-02",
+      "name": "Implement idempotent user seed and wire into boot",
+      "description": "Create apps/api/src/db/seed.ts exporting an async `seedUsers(db)` function that inserts a fixed roster of at least 5 patients and 3 doctors with bcrypt-hashed passwords (cost ≥ 10) using `ON CONFLICT (email) DO NOTHING` semantics so it is idempotent against an empty, partial, or fully-seeded database (FR-A-001, EC-A-001, NFR-A-002, NFR-A-005). Invoke `seedUsers` from apps/api/src/index.ts before `serve(...)` so a freshly booted clean install is demoable. Document the seeded `email`/plaintext-password pairs and the boot-time seeding behaviour in the repository README so a new developer can authenticate verbatim (FR-A-006, AC-A-010).\n\nDoes not implement HTTP routes or middleware — those come in task-03 and task-04.",
+      "target_files": [
+        {
+          "path": "apps/api/src/db/seed.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/index.ts",
+          "action": "update"
+        },
+        {
+          "path": "README.md",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-01"
+      ],
+      "input": "Schema from task-01 with `passwordHash` and `role` columns; existing drizzle `db` singleton in apps/api/src/db/index.ts; existing index.ts that calls `serve` directly.",
+      "output": "An exported `seedUsers` function that idempotently inserts ≥5 patient and ≥3 doctor rows with bcrypt hashes, an updated boot path that awaits `seedUsers(db)` before the HTTP server starts, and a README section listing the seeded credentials plus a one-line description of the boot-time seed.",
+      "project_context": "The DB client singleton (`db`) is exported from apps/api/src/db/index.ts as `export const db = drizzle(client, { schema })` — seed.ts must import it from `'../db/index.js'` (ESM Node16 .js suffix convention). seed.ts belongs in apps/api/src/db/ as a sibling to schema.ts and index.ts. apps/api/src/index.ts currently imports `createApp` from `'./app.js'` and `env` from `'./env.js'` and calls `serve(...)` synchronously with no pre-boot await — the file must be converted to an async IIFE (or top-level await) so `await seedUsers(db)` runs before `serve(...)`. There is no DI container; dependencies are passed via module imports or function arguments (see apps/api/src/db/index.ts and apps/api/src/app.ts). README.md currently documents quickstart and scripts but has no auth or seeded-credentials section; add a section listing the 5 patient emails (patient1@medbridge.local … patient5@medbridge.local / patient1pass … patient5pass) and 3 doctor emails (doctor1@medbridge.local … doctor3@medbridge.local / doctor1pass … doctor3pass) plus a note that seedUsers runs automatically at boot."
+    },
+    {
+      "id": "task-03",
+      "name": "Implement POST /auth/login with JWT issuance, validation, and structured logging",
+      "description": "Add a `POST /auth/login` route to the Hono app in apps/api/src/app.ts that satisfies FR-A-002, FR-A-003, VR-A-001, VR-A-002, EH-A-003, EH-A-004, and NFR-A-004. Create apps/api/src/auth/jwt.ts exporting `signAuthToken({userId, role})` (HS256, 24h `exp`, secret from `env.JWT_SECRET`) and a matching `verifyAuthToken` for downstream use. Create apps/api/src/auth/login.ts containing the handler: zod-validate the JSON body (`email` RFC 5322, `password` non-empty) returning HTTP 422 `{error:'VALIDATION_ERROR', fields:{...}}` on failure with no DB query; on valid input, look up the user by email, bcrypt-compare the password, and return HTTP 200 `{token, userId, role}` on success or HTTP 401 `{error:'INVALID_CREDENTIALS'}` (byte-identical for unknown email and wrong password — EC-A-002). Add a JSON-body parser error handler that returns HTTP 400 `{error:'MALFORMED_JSON'}`. Add structured JSON request logging middleware (timestamp, level, requestId, userId-or-null, route, statusCode, durationMs) scoped to `/auth/login`, ensuring no password ever appears in logs.\n\nDocument the login curl example in the README so the demo path is obvious.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/jwt.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/login.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/auth/requestLog.ts",
+          "action": "create"
+        },
+        {
+          "path": "apps/api/src/app.ts",
+          "action": "update"
+        },
+        {
+          "path": "README.md",
+          "action": "update"
+        }
+      ],
+      "depends_on": [
+        "task-01"
+      ],
+      "input": "Updated schema and env from task-01; existing `createApp()` factory using Hono + zValidator; the `db` singleton; a working bcrypt dependency (added if missing).",
+      "output": "Registered `POST /auth/login` route inside `createApp()` returning the documented success/error shapes; reusable `signAuthToken`/`verifyAuthToken` helpers in apps/api/src/auth/jwt.ts; structured request logger emitting one JSON line per `/auth/login` call without plaintext passwords; README curl example demonstrating login against a seeded user.",
+      "project_context": "Routes are registered inside `createApp()` in apps/api/src/app.ts; the factory exports `AppType` and is consumed by index.ts. apps/api/src/app.ts currently wires `hono/logger`, `hono/cors`, `GET /health`, and `POST /echo` (with `@hono/zod-validator` for body validation) — follow the same zValidator pattern for body validation on `POST /auth/login`. Custom error shapes are returned via `c.json({error:'...'}, statusCode)` inside handlers (see the error_handling convention). The `db` singleton is imported from `'./db/index.js'` (ESM .js suffix). Create the apps/api/src/auth/ directory; jwt.ts, login.ts, and requestLog.ts all live there. Use the `env` object from `'../env.js'` for JWT_SECRET — never read process.env directly. requestId should be a UUID v4 generated per request inside the structured-logger middleware and attached to the Hono context. The structured logger must emit JSON to stdout (one line per request) and must never include the raw password field. README.md has no auth section yet; add a curl example after the Scripts section."
+    },
+    {
+      "id": "task-04",
+      "name": "Implement JWT verification and role-gate middleware",
+      "description": "Create apps/api/src/auth/middleware.ts exporting two reusable Hono middlewares for downstream features: `requireAuth` (FR-A-004, EH-A-001, EC-A-003, EC-A-004) which extracts the bearer token from the `Authorization` header (strict `Bearer ` prefix, case-insensitive), verifies it via `verifyAuthToken` from task-03, attaches `{userId, role}` to `c.var` (Hono context variables), and returns HTTP 401 `{error:'UNAUTHENTICATED'}` for missing/malformed/invalid/expired tokens; and `requireRole(role)` (FR-A-005, EH-A-002, AUTH-A-003) which assumes `requireAuth` has already run, compares the context role against the required role, returns HTTP 403 `{error:'FORBIDDEN'}` on mismatch, and emits a structured audit log line containing `userId`, `role`, and `route` when it rejects.\n\nNo new routes are wired here — the middlewares are exported for use by `doctor.spec.md` and `patient.spec.md`. Add a smoke route or keep the export-only surface minimal so the module can be imported by downstream slices without modifying app.ts further.",
+      "target_files": [
+        {
+          "path": "apps/api/src/auth/middleware.ts",
+          "action": "create"
+        }
+      ],
+      "depends_on": [
+        "task-03"
+      ],
+      "input": "`verifyAuthToken` exported from apps/api/src/auth/jwt.ts (task-03); Hono's middleware/context API; the structured request logger pattern established in task-03.",
+      "output": "Exported `requireAuth` and `requireRole` Hono middlewares that downstream feature modules import; `requireAuth` populates `c.var.userId` and `c.var.role` and rejects with HTTP 401 `UNAUTHENTICATED` on every failure mode (missing header, wrong scheme, bad signature, expired); `requireRole(expected)` rejects with HTTP 403 `FORBIDDEN` and writes a structured audit log entry on mismatch.",
+      "project_context": "middleware.ts lives in apps/api/src/auth/ alongside jwt.ts, login.ts, and requestLog.ts created in task-03. Import `verifyAuthToken` from `'./jwt.js'` (ESM .js suffix). Hono middlewares are typed as `MiddlewareHandler` and access context via the `c` argument; use `c.set('userId', ...)` / `c.set('role', ...)` to attach claims to `c.var` so downstream handlers can read `c.get('userId')` and `c.get('role')`. Custom error responses follow the pattern established in apps/api/src/app.ts: `return c.json({error:'UNAUTHENTICATED'}, 401)` and `return c.json({error:'FORBIDDEN'}, 403)`. The audit log on `requireRole` rejection must be a structured JSON line to stdout (consistent with the requestLog pattern in task-03) containing at minimum `userId`, `role`, `route`, `timestamp`, and `level:'warn'`. This module is export-only; it does not register routes and does not need to modify app.ts."
+    }
+  ],
+  "skipped_tasks": []
+}

@@ -1,0 +1,28 @@
+{
+  "sprints_written": [
+    {
+      "path": ".relay/runs/8ad371/artifacts/sprints/sprint-0.json",
+      "sprint": 0,
+      "test_count": 24,
+      "task_count": 4,
+      "wave_count": 4
+    }
+  ],
+  "total_tests": 24,
+  "total_tasks": 4,
+  "total_waves": 4,
+  "max_wave_width": 1,
+  "assumptions_made": [
+    "Use HS256 with the secret loaded from env.JWT_SECRET.",
+    "Generate a UUID v4 per request inside the structured-logger middleware and attach it to the Hono context.",
+    "Write the requireRole audit entry as a structured JSON line to stdout, consistent with NFR-A-004's request-log channel.",
+    "Invoke seedUsers automatically during boot in index.ts; the same exported function can be reused by a script if added later.",
+    "Define 5 patients (patient1@medbridge.local through patient5@medbridge.local) and 3 doctors (doctor1@medbridge.local through doctor3@medbridge.local) with stable plaintext passwords like patient1pass / doctor1pass, all documented in the README.",
+    "Use JWT_SECRET as the env var name and add it to envSchema in apps/api/src/env.ts; tests assert env validation fails when it is missing or empty.",
+    "Tests assert each of the structured-log keys (timestamp, level, requestId, userId, route, statusCode, durationMs) is present on the log line and that route === '/auth/login'; do not assert exact value formats beyond type.",
+    "Audit log entries are emitted as structured JSON to stdout (same channel as other request logs) so tests can capture them via stdout interception.",
+    "Use bcrypt with cost factor >= 10; expose the seeded plaintext credentials from a test fixture (e.g. SEED_USERS exported from apps/api/src/db/seed.ts) so tests can log in without re-deriving plaintext from hashes.",
+    "Seed runs idempotently as part of application boot (invoked from index.ts and/or createApp wiring) so integration tests that call createApp() can immediately log in with seeded credentials."
+  ],
+  "notes": "Single sprint with four sequential waves (Schema & Config -> User Seed -> Login & JWT -> Auth Middleware) matching the natural dependency chain. README.md is touched by both s0-w1-t01 (seeded credentials) and s0-w2-t01 (login curl example), which is why those tasks live in different waves to avoid a same-wave file conflict. Test depends_on edges have been remapped from original ids to finalized ids; verification commands are restricted to the test files this sprint creates and the existing pnpm scripts (`typecheck`, `test`) -- there is no lint command in this repo."
+}
