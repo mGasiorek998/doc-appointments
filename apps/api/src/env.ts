@@ -8,6 +8,7 @@ const envSchema = z.object({
     .url()
     .default("postgres://app:app@localhost:5432/app"),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  JWT_SECRET: z.string().min(1),
 });
 
 export const env = envSchema.parse(process.env);
